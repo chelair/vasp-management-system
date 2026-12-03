@@ -139,6 +139,9 @@ class ProjectExportTests(unittest.TestCase):
             self.assertEqual(z.read("计算文件/opt/model1/OUTCAR"), b"raw output\n")
             self.assertEqual(z.read("计算文件/neb/PATH/neb/01/CONTCAR"), b"latest geometry")
             self.assertIn("结果文件/neb/PATH/neb/images/01.cif", names)
+            self.assertIn("结构文件/opt/model1/POSCAR.cif", names)
+            self.assertIn("结构文件/ele/model2/CONTCAR.cif", names)
+            self.assertIn("结构文件/neb/PATH/neb/01.cif", names)
             self.assertFalse(any("/images/images/" in name for name in names))
             for path in ["free_energy/PATH/1/INCAR", "free_energy/PATH/1/frac/INCAR", "neb/PATH/opt/IS/INCAR",
                          "neb/PATH/opt/FS/INCAR", "neb/PATH/neb/00/POSCAR", "neb/PATH/neb/01/OUTCAR",
@@ -161,6 +164,7 @@ class ProjectExportTests(unittest.TestCase):
         (outside / "OUTCAR").write_text("private")
         self.put("opt/M/files/INCAR")
         (self.root / "opt/M/files/OUTCAR").symlink_to(outside / "OUTCAR")
+        (self.root / "opt/M/files/POSCAR.cif").symlink_to(outside / "OUTCAR")
         (self.root / "opt/M/bader").symlink_to(outside, target_is_directory=True)
         files, warnings = export.collect(self.project)
         self.assertEqual([f.name for f in files], ["计算文件/opt/M/INCAR"])
@@ -168,6 +172,44 @@ class ProjectExportTests(unittest.TestCase):
         self.task("../other/opt/M")
         with self.assertRaises(ValueError):
             export.collect(self.project)
+
+    def test_structure_directory_contains_only_existing_cif_and_supports_structure_only_projects(self):
+        self.task("opt/M")
+        self.task("neb/PATH/neb", "neb")
+        self.task("ele/M", "ele")
+        self.task("ele/M/diffcharge_files/1", "ele_diff")
+        self.put("opt/M/files/POSCAR.cif", "older CIF")
+        self.put("opt/M/reports/structure/POSCAR.cif", "current CIF")
+        self.put("opt/M/files/CONTCAR.CIF", "optimized CIF")
+        self.put("opt/M/files/.hidden.cif")
+        self.put("opt/M/continuation/con1/POSCAR.cif")
+        self.put("neb/PATH/neb/files/neb_images/01/CONTCAR.cif")
+        self.put("neb/PATH/neb/reports/structure/images/00.cif")
+        self.put("ele/M/diffcharge_files/1/POSCAR.cif")
+        self.put("ele/M/bader/structure.cif")
+        self.put("ele/M/bader/CONTCAR")
+        files, _ = export.collect(self.project)
+        structures = [item.name for item in files if item.name.startswith("结构文件/")]
+        self.assertEqual(set(structures), {
+            "结构文件/opt/M/POSCAR.cif", "结构文件/opt/M/CONTCAR.CIF",
+            "结构文件/neb/PATH/neb/01/CONTCAR.cif", "结构文件/neb/PATH/neb/00.cif",
+            "结构文件/ele/M/diffcharge_files/1/POSCAR.cif", "结构文件/ele/M/bader/structure.cif",
+        })
+        view = export.preview(self.project)
+        self.assertEqual(view["structure_count"], 6)
+        self.assertEqual(view["file_count"], view["calculation_count"] + view["result_count"] + view["structure_count"])
+        archive = export.build_archive(self.project)
+        self.addCleanup(archive.unlink, missing_ok=True)
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual(z.read("结构文件/opt/M/POSCAR.cif"), b"current CIF")
+        only = {**self.project, "tasks": self.project["tasks"][:1]}
+        view = export.preview(only)
+        self.assertEqual(view["calculation_count"], 0)
+        self.assertEqual(view["structure_count"], 2)
+        archive = export.build_archive(only)
+        self.addCleanup(archive.unlink, missing_ok=True)
+        with zipfile.ZipFile(archive) as z:
+            self.assertTrue(any(name.startswith("结构文件/") for name in z.namelist()))
 
     def test_empty_and_missing_data_never_produce_an_empty_archive(self):
         self.task("opt/missing")
@@ -180,6 +222,7 @@ class ProjectExportTests(unittest.TestCase):
     def test_authenticated_http_download_and_cleanup(self):
         self.task("opt/M")
         self.put("opt/M/files/OUTCAR", "raw output")
+        self.put("opt/M/files/POSCAR.cif", "CIF structure")
         storage.save_db({"projects": [self.project]}, backup=False)
         prefix = self.base + f"/api/projects/{self.name}"
         for token, expected in [(None, 401), (self.bob_token, 403)]:
@@ -193,7 +236,8 @@ class ProjectExportTests(unittest.TestCase):
         headers = {"Cookie": "vasp_token=" + self.token}
         with urlopen(Request(prefix + "/files/preview", headers=headers)) as response:
             preview = json.load(response)["data"]
-            self.assertEqual(preview["file_count"], 1)
+            self.assertEqual(preview["file_count"], 2)
+            self.assertEqual(preview["structure_count"], 1)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
         existing = set(Path(tempfile.gettempdir()).glob("vasp-export-*.zip"))
         with urlopen(Request(prefix + "/files.zip", headers=headers)) as response:
@@ -201,6 +245,7 @@ class ProjectExportTests(unittest.TestCase):
             self.assertIn("attachment;", response.headers["Content-Disposition"])
             with zipfile.ZipFile(io.BytesIO(response.read())) as z:
                 self.assertEqual(z.read("计算文件/opt/M/OUTCAR"), b"raw output")
+                self.assertEqual(z.read("结构文件/opt/M/POSCAR.cif"), b"CIF structure")
         for _ in range(100):
             if set(Path(tempfile.gettempdir()).glob("vasp-export-*.zip")) == existing:
                 break

@@ -16,7 +16,8 @@ const assert = require('node:assert/strict');
   const sections = [{ key: 'science', title: '科学结果', markdown: '### 结果分析\n\n原有报告正文。' }];
   const paths = ['计算文件/opt/M/INCAR', '计算文件/opt/M/OUTCAR', '计算文件/neb/PATH/neb/01/CONTCAR',
     '计算文件/free_energy/PATH/1/frac/OUTCAR', '计算文件/ele/model2/diffcharge_files/1/OUTCAR',
-    '结果文件/ele/model2/bader/ACF.dat', '结果文件/ele/model2/images/contcar_a.png'];
+    '结果文件/ele/model2/bader/ACF.dat', '结果文件/ele/model2/images/contcar_a.png',
+    '结构文件/opt/M/CONTCAR.cif', '结构文件/neb/PATH/neb/01.cif'];
   const zip = Buffer.from('UEsDBBQAAAgAAMOug10cvBpOCgAAAAoAAAAZAAAA6K6h566X5paH5Lu2L29wdC9NL09VVENBUnJhdyBvdXRwdXRQSwECFAMUAAAIAADDroNdHLwaTgoAAAAKAAAAGQAAAAAAAAAAAAAAgAEAAAAA6K6h566X5paH5Lu2L29wdC9NL09VVENBUlBLBQYAAAAAAQABAEcAAABBAAAAAAA=', 'base64');
   const calls = [], downloads = [];
   let release, fail = false;
@@ -42,10 +43,10 @@ const assert = require('node:assert/strict');
     if (req.url.includes('/reports/assistant/')) return send({ conversation: null, drafts: [] });
     if (req.url === '/api/projects/p/files/preview') {
       if (fail) return send({}, 403, '无权访问该项目');
-      release = () => send({ project_name: '示例项目', file_count: paths.length, calculation_count: 5, result_count: 2, bytes: 2048, paths, warnings: [] });
+      release = () => send({ project_name: '示例项目', file_count: paths.length, calculation_count: 5, result_count: 2, structure_count: 2, bytes: 2048, paths, warnings: [] });
       return;
     }
-    if (req.url === '/api/projects/empty/files/preview') return send({ file_count: 0, calculation_count: 0, result_count: 0, bytes: 0, paths: [], warnings: ['1 个任务目录尚无本地数据，已跳过。'] });
+    if (req.url === '/api/projects/empty/files/preview') return send({ file_count: 0, calculation_count: 0, result_count: 0, structure_count: 0, bytes: 0, paths: [], warnings: ['1 个任务目录尚无本地数据，已跳过。'] });
     if (req.url === '/api/projects/p/files.zip') {
       downloads.push(req.headers.cookie);
       assert.match(req.headers.cookie || '', /vasp_token=browser-fixture/);
@@ -89,7 +90,7 @@ const assert = require('node:assert/strict');
     await dialog.getByText('正在整理文件清单…').waitFor();
     assert.equal(await dialog.getByRole('button', { name: /下载 ZIP/ }).isDisabled(), true);
     await waitRelease();
-    await dialog.getByText('共 7 个文件 · 压缩前 2.0 KB').waitFor();
+    await dialog.getByText('共 9 个文件 · 压缩前 2.0 KB').waitFor();
     const tree = dialog.getByLabel('提取文件清单');
     assert.equal(await tree.getByTitle('计算文件/opt/M/OUTCAR', { exact: true }).count(), 0, 'deep files start folded');
     await tree.getByTitle('计算文件/opt', { exact: true }).click();
@@ -100,6 +101,10 @@ const assert = require('node:assert/strict');
     await tree.getByTitle('计算文件/opt', { exact: true }).waitFor({ state: 'hidden' });
     await dialog.getByRole('button', { name: '全部展开' }).click();
     await tree.getByTitle('计算文件/opt/M/OUTCAR', { exact: true }).waitFor();
+    await dialog.getByRole('textbox', { name: '搜索交付文件' }).fill('.cif');
+    await tree.getByTitle('结构文件/opt/M/CONTCAR.cif', { exact: true }).click();
+    await dialog.locator('.project-export-selection code').getByText('结构文件/opt/M/CONTCAR.cif', { exact: true }).waitFor();
+    assert.equal(await tree.getByTitle('结果文件', { exact: true }).count(), 0);
     await dialog.getByRole('textbox', { name: '搜索交付文件' }).fill('ACF.dat');
     await tree.getByTitle('结果文件/ele/model2/bader/ACF.dat', { exact: true }).click();
     assert.equal(await tree.getByTitle('计算文件', { exact: true }).count(), 0);
@@ -125,7 +130,7 @@ const assert = require('node:assert/strict');
     await page.getByRole('heading', { name: '项目交付', exact: true }).click();
     await chooseProject('空项目');
     await open();
-    await dialog.getByText('此项目还没有可提取的本地计算或结果文件。').waitFor();
+    await dialog.getByText('此项目还没有可提取的本地计算、结果或 CIF 结构文件。').waitFor();
     assert.equal(await dialog.getByRole('button', { name: /下载 ZIP/ }).isDisabled(), true);
     await dialog.getByRole('button', { name: /^关\s*闭$/ }).click();
     await chooseProject('示例项目');

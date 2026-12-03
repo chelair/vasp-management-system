@@ -1019,12 +1019,12 @@ export default function Report() {
         }
       />
 
-      <section className="delivery-files" aria-label="计算与结果文件交付">
+      <section className="delivery-files" aria-label="项目文件交付">
         <div className="delivery-files__icon"><FolderOpenOutlined /></div>
         <div className="delivery-files__description">
-          <h2>计算与结果文件</h2>
-          <p>按任务目录整理原始计算文件、分析数据和结构图片，预览后打包下载。</p>
-          <div className="delivery-files__labels"><span>计算文件</span><span>结果文件</span></div>
+          <h2>项目文件</h2>
+          <p>按任务目录整理原始计算文件、分析结果和 CIF 结构，预览后打包下载。</p>
+          <div className="delivery-files__labels"><span>计算文件</span><span>结果文件</span><span>结构文件 · CIF</span></div>
         </div>
         <Button icon={<FolderOpenOutlined />} disabled={!currentProject} onClick={() => setFilesOpen(true)}>预览与下载</Button>
       </section>

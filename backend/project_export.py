@@ -58,6 +58,20 @@ def collect(project: dict) -> tuple[list[ExportFile], list[str]]:
             if path.name in VASP_FILES or re.fullmatch(r"PARCHG\.[0-9.]+", path.name):
                 add(path, f"计算文件/{target}/{path.name}")
 
+    def structures(base: Path, target: str) -> None:
+        if not safe(base) or not base.is_dir():
+            return
+        for path in sorted(base.iterdir()):
+            if path.name.startswith(".") or not safe(path):
+                continue
+            if path.is_dir():
+                if path.name in {"files", "images", "neb_images", "reports", "structure"}:
+                    structures(path, target)
+                elif path.name in {"bader", "pdos", "workfunction", "diffcharge_files"} or re.fullmatch(r"[0-9]+", path.name):
+                    structures(path, f"{target}/{path.name}")
+            elif path.suffix.lower() == ".cif":
+                add(path, f"结构文件/{target}/{path.name}")
+
     def results(base: Path, target: str, suffixes=RESULT_SUFFIXES, *, unwrap_images=False) -> None:
         if not safe(base) or not base.is_dir():
             return
@@ -108,6 +122,7 @@ def collect(project: dict) -> tuple[list[ExportFile], list[str]]:
             missing += 1
             continue
         target = base.relative_to(root).as_posix()
+        structures(base, target)
         # files/ wins over legacy flat copies; the NEB structure mirror wins over old copies.
         raw(base, target)
         raw(base / "files", target)
@@ -148,6 +163,7 @@ def preview(project: dict) -> dict:
         "bytes": sum(item.size for item in files),
         "calculation_count": sum(item.name.startswith("计算文件/") for item in files),
         "result_count": sum(item.name.startswith("结果文件/") for item in files),
+        "structure_count": sum(item.name.startswith("结构文件/") for item in files),
         "paths": [item.name for item in files],
         "warnings": warnings,
     }
@@ -156,7 +172,7 @@ def preview(project: dict) -> dict:
 def build_archive(project: dict) -> Path:
     files, _ = collect(project)
     if not files:
-        raise ValueError("此项目还没有可提取的本地计算或结果文件")
+        raise ValueError("此项目还没有可提取的本地计算、结果或 CIF 结构文件")
     fd, name = tempfile.mkstemp(prefix="vasp-export-", suffix=".zip")
     os.close(fd)
     archive = Path(name)

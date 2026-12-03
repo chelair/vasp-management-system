@@ -140,6 +140,7 @@ export interface ProjectExportPreview {
   bytes: number;
   calculation_count: number;
   result_count: number;
+  structure_count: number;
   paths: string[];
   warnings: string[];
 }

@@ -290,7 +290,7 @@ NEB巡检结果补充：`force_thresholds`来自实际输出目录INCAR负EDIFFG
 | `GET /servers` | — | 服务器名/主机/队列系统/节点分组 | 多服务器扩展 |
 | `GET /health` | — | `uptime/startedAt`（判断后端是否已重启） | 健康检查 |
 | `GET /projects/{project_id}` | — | 单项目详情（含 `deadline` / `calc_description` / `expected_results` / `urgency` / `priority_quadrant`） | 项目管理编辑弹窗取数 |
-| `GET /projects/{project_id}/files/preview` | — | `project_name/file_count/bytes/calculation_count/result_count/paths[]/warnings[]` | 本地计算与结果文件提取预览；每次校验项目权限 |
+| `GET /projects/{project_id}/files/preview` | — | `project_name/file_count/bytes/calculation_count/result_count/structure_count/paths[]/warnings[]` | 本地计算、结果与CIF结构文件提取预览；每次校验项目权限 |
 | `GET /projects/{project_id}/files.zip` | — | 附件 ZIP：`<项目名>_文件提取.zip` | 原生浏览器下载支持登录 Cookie；完成后清理临时 ZIP |
 | `GET /reports/project/{report_id}/notes` | — | 报告注解 `{key: {analysis_note, paper_note, updated_at}}`；key 见 §4（`type_*` / `task_id` / `path:<group_id>`） | 结果分析 / 论文参考 |
 | `GET /reports/project/{report_id}/edits` | — | 隐藏状态 `{hidden_sections[], hidden_elements[]}` | 报告页隐藏项恢复 |
@@ -299,7 +299,7 @@ NEB巡检结果补充：`force_thresholds`来自实际输出目录INCAR负EDIFFG
 | `GET /reports/project/{report_id}/ai` | — | **AI 消费视图**：键名 snake_case、状态字段带族名（`task_status`/`check_status`/`output_state`/`queue_state`）、能量 eV·力 eV/Å、时间本地带 `+08:00`、`low_precision` 归并为 `task_status=completed`+`precision_ok=false`（2026-10-12 新增） | 大模型直读，无需自己猜枚举/单位/时区 |
 | `GET /deps` | — | 依赖自检 | 运维 |
 
-项目文件提取只读本地，不连接SSH或补下载。ZIP顶层为`计算文件/`和`结果文件/`，两边沿用项目内任务相对路径。计算文件按VASP文件名筛选（包含输入、输出及`result`），移除`files/`与`neb_images/`包装层，保留自由能`frac/`、NEB端点/映像编号、差分分块`diffcharge_files/<编号>/`；同名文件优先本地files镜像，NEB原始结构优先neb_images镜像。续算通过原task_paths归并到同一任务族，不提供历次conN快照；缺本地任务目录跳过并提示，无文件返回400。结果保留bader、pdos、workfunction的处理数据/必要结构，Bader与功函数meta中的科学字段整理为summary.json；结构图片与CIF放images，差分密度放diffcharge、差分图片合入images。不包含脚本、旧文件副本、巡检摘要、内部运行状态、隐藏文件或空目录；符号链接跳过，越过当前项目的任务路径拒绝。文件在压缩时变化则返回400并删除未完成ZIP。预览与下载均no-store，预览不是远端完整性或历史版本证明。
+项目文件提取只读本地，不连接SSH或补下载。ZIP顶层为`计算文件/`、`结果文件/`和`结构文件/`，沿用项目内任务相对路径。计算文件按VASP文件名筛选（包含输入、输出及`result`），移除`files/`与`neb_images/`包装层，保留自由能`frac/`、NEB端点/映像编号、差分分块`diffcharge_files/<编号>/`；同名文件优先本地files镜像，NEB原始结构优先neb_images镜像。续算通过原task_paths归并到同一任务族，不提供历次conN快照；缺本地任务目录跳过并提示，无文件返回400。结果保留bader、pdos、workfunction的处理数据/必要结构，Bader与功函数meta中的科学字段整理为summary.json；结构图片与CIF放images，差分密度放diffcharge、差分图片合入images。结构文件额外汇总本地已有`.cif`（扩展名大小写兼容），从任务文件、结构预览、NEB映像、Bader和差分分块中收集，去掉files/reports/structure/images/neb_images包装层，保留任务、映像编号、Bader与分块目录；同一导出路径去重，预览缓存中的同名CIF覆盖文件区副本。不转换POSCAR、不补下载，只有CIF的项目也可导出，原结果所需CIF仍保留。不包含脚本、旧文件副本、巡检摘要、内部运行状态、隐藏文件或空目录；符号链接跳过，越过当前项目的任务路径拒绝。文件在压缩时变化则返回400并删除未完成ZIP。预览与下载均no-store，预览不是远端完整性或历史版本证明。
 
 ### 3.2 巡检结果
 

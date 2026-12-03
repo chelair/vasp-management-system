@@ -56,7 +56,8 @@ export default function ProjectExportDialog({ project, onClose }: { project: Pro
         siblings = node.children;
       }
     }
-    roots.sort((a, b) => Number(b.key === '计算文件') - Number(a.key === '计算文件'));
+    const categoryOrder = ['计算文件', '结果文件', '结构文件'];
+    roots.sort((a, b) => categoryOrder.indexOf(a.key) - categoryOrder.indexOf(b.key));
     return { roots, folders: [...nodes.values()].filter(node => !node.isLeaf).map(node => node.key), count: paths.length };
   }, [preview, keyword]);
 
@@ -81,7 +82,7 @@ export default function ProjectExportDialog({ project, onClose }: { project: Pro
         </Space>
       )}
     >
-      <p className="project-export-note">计算文件与结果文件分开整理。展开文件夹查看内容，目录与下载后的 ZIP 一致。</p>
+      <p className="project-export-note">计算、结果与 CIF 结构文件分开整理。展开文件夹查看内容，目录与下载后的 ZIP 一致。</p>
       {!preview && !error && <div style={{ padding: 24, textAlign: 'center' }}><Spin tip="正在整理文件清单…"><div style={{ minHeight: 40 }} /></Spin></div>}
       {error && <Alert style={{ marginTop: 16 }} type="error" showIcon message={error} />}
       {preview && (
@@ -89,6 +90,7 @@ export default function ProjectExportDialog({ project, onClose }: { project: Pro
           <div className="project-export-stats">
             <span>计算文件<strong>{preview.calculation_count}</strong></span>
             <span>结果文件<strong>{preview.result_count}</strong></span>
+            <span>结构文件<strong>{preview.structure_count ?? 0}</strong></span>
             <span>共 {preview.file_count} 个文件 · 压缩前 {size}</span>
           </div>
           {preview.warnings.map((warning) => <Alert key={warning} className="project-export-warning" type="warning" showIcon message={warning} />)}
@@ -121,7 +123,7 @@ export default function ProjectExportDialog({ project, onClose }: { project: Pro
                 {selectedPath ? <>导出路径<code>{selectedPath}</code></> : '点击文件夹展开，选中文件可查看完整导出路径。'}
               </div>
             </div>
-          ) : <Alert type="warning" message="此项目还没有可提取的本地计算或结果文件。" />}
+          ) : <Alert type="warning" message="此项目还没有可提取的本地计算、结果或 CIF 结构文件。" />}
         </>
       )}
       <p className="project-export-hint">提取本地最近镜像，可能缺少远端文件，不包含历次续算版本。下载时先压缩，完成后浏览器开始保存。</p>

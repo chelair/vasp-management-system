@@ -5,10 +5,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Empty, Space, Table, Tag } from 'antd';
+import { Button, Card, Empty, Table, Tag } from 'antd';
 
 import ProjectEditDialog from './ProjectEditDialog';
-import ProjectExportDialog from './ProjectExportDialog';
 import { fetchProjects } from '../../api/projects';
 import type { Project } from '../../types';
 
@@ -22,7 +21,6 @@ export default function ProjectManagePanel({ refreshToken = 0, onSaved }: Props)
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Project | null>(null);
-  const [exporting, setExporting] = useState<Project | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,10 +78,7 @@ export default function ProjectManagePanel({ refreshToken = 0, onSaved }: Props)
       title: '操作',
       key: 'action',
       render: (_: unknown, row: Project) => (
-        <Space wrap>
-          <Button size="small" onClick={() => setEditing(row)}>编辑</Button>
-          <Button size="small" onClick={() => setExporting(row)}>提取文件</Button>
-        </Space>
+        <Button size="small" onClick={() => setEditing(row)}>编辑</Button>
       ),
     },
   ];
@@ -115,7 +110,6 @@ export default function ProjectManagePanel({ refreshToken = 0, onSaved }: Props)
           onSaved?.(project);
         }}
       />
-      {exporting && <ProjectExportDialog project={exporting} onClose={() => setExporting(null)} />}
     </Card>
   );
 }

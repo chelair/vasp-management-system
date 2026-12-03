@@ -21,6 +21,7 @@ import {
   DownloadOutlined,
   ExportOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   PrinterOutlined,
   RightOutlined,
 } from '@ant-design/icons';
@@ -39,6 +40,8 @@ import EnergyForceCharts, { type EnergyForcePoint } from '../components/common/E
 
 import { getToken } from '../api/client';
 import PageHeader from '../components/common/PageHeader';
+import ProjectExportDialog from '../components/projects/ProjectExportDialog';
+import '../components/projects/ProjectDelivery.css';
 import ReportNoteDialog from '../components/reports/ReportNoteDialog';
 import ReportCompositionEditor from '../components/reports/ReportCompositionEditor';
 import ScientificPropertiesPanel from '../components/reports/ScientificPropertiesPanel';
@@ -170,6 +173,7 @@ export default function Report() {
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   /** 报告注解（结果分析 / 论文参考）：key = type_* / task_id / path:<组>（2026-10-13） */
   const [notes, setNotes] = useState<Record<string, ReportNote>>({});
@@ -955,16 +959,15 @@ export default function Report() {
       {compositionOpen && selectedProject && <ReportCompositionEditor key={selectedProject} projectRef={selectedProject}
         projectName={projects.find(p => p.id === selectedProject)?.name || selectedProject} legacyHidden={detail?.meta.project_id === selectedProject ? hidden : []} onClose={() => setCompositionOpen(false)}/>}
       <PageHeader
-        title="智能报告"
-        subtitle="按项目整理计算结果，在报告中批注并由 AI 局部修改。"
+        title="项目交付"
+        subtitle="集中整理计算文件、分析结果与科研报告。"
         extra={
           <div className="report-actions">
-            <Button disabled={!selectedProject} onClick={() => setPropertiesOpen(true)}>科学性质</Button>
-            <Button disabled={!selectedProject} onClick={() => setCompositionOpen(true)}>专题报告</Button>
             <Select
+              aria-label="交付项目"
               value={selectedProject}
               onChange={async (id) => { if (await layoutRef.current?.save() ?? true) setSelectedProject(id); }}
-              style={{ width: 190 }}
+              style={{ width: 240 }}
               options={selectOptions}
               placeholder="选择项目"
               onOpenChange={(open) => {
@@ -1012,13 +1015,31 @@ export default function Report() {
                 </>
               )}
             />
-            <ReportGenerateButton projectId={selectedProject} />
-            <ReportGenerateButton all />
-            {!detail && <ReportWorkControls />}
           </div>
         }
       />
 
+      <section className="delivery-files" aria-label="计算与结果文件交付">
+        <div className="delivery-files__icon"><FolderOpenOutlined /></div>
+        <div className="delivery-files__description">
+          <h2>计算与结果文件</h2>
+          <p>按任务目录整理原始计算文件、分析数据和结构图片，预览后打包下载。</p>
+          <div className="delivery-files__labels"><span>计算文件</span><span>结果文件</span></div>
+        </div>
+        <Button icon={<FolderOpenOutlined />} disabled={!currentProject} onClick={() => setFilesOpen(true)}>预览与下载</Button>
+      </section>
+      {filesOpen && currentProject && <ProjectExportDialog key={currentProject.id} project={currentProject} onClose={() => setFilesOpen(false)} />}
+
+      <div className="delivery-report-heading">
+        <div><h2>科研报告</h2><p>查看、批注与编辑报告，整理后导出。</p></div>
+        <div className="report-actions">
+          <Button disabled={!selectedProject} onClick={() => setPropertiesOpen(true)}>科学性质</Button>
+          <Button disabled={!selectedProject} onClick={() => setCompositionOpen(true)}>专题报告</Button>
+          <ReportGenerateButton projectId={selectedProject} />
+          <ReportGenerateButton all />
+          {!detail && <ReportWorkControls />}
+        </div>
+      </div>
       <div className="report-grid">
         <Card
           className="report-list-card"

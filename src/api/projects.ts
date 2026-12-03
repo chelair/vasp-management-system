@@ -133,3 +133,21 @@ export async function reopenProject(projectId: string): Promise<{
 }> {
   return request(`/projects/${encodeURIComponent(projectId)}/reopen`, { method: 'POST' });
 }
+
+export interface ProjectExportPreview {
+  project_name: string;
+  file_count: number;
+  bytes: number;
+  calculation_count: number;
+  result_count: number;
+  paths: string[];
+  warnings: string[];
+}
+
+export function previewProjectFiles(projectId: string): Promise<ProjectExportPreview> {
+  return request(`/projects/${encodeURIComponent(projectId)}/files/preview`);
+}
+
+export function projectFilesDownloadUrl(projectId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/files.zip`;
+}

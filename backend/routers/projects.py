@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 
 import auth
 from config import DATA_DIR, PROJECTS_DIR, load_servers, load_settings, load_task_registry
@@ -74,6 +75,39 @@ def _find_project(db, project_id: str):
     return next(
         (p for p in db.get("projects", []) if p.get("project_id") == project_id),
         None,
+    )
+
+
+@router.get("/{project_id}/files/preview")
+def preview_project_files(project_id: str, request: Request):
+    from project_export import preview
+
+    project = _find_project(load_db(), project_id)
+    if project is None:
+        return JSONResponse(status_code=404, content=fail("项目不存在"))
+    permissions.ensure_project_owner(project, getattr(request.state, "user", None))
+    try:
+        return JSONResponse(content=ok("项目文件提取预览", preview(project)), headers={"Cache-Control": "no-store"})
+    except (ValueError, OSError) as exc:
+        return JSONResponse(status_code=400, content=fail(f"无法预览项目文件：{exc}"))
+
+
+@router.get("/{project_id}/files.zip")
+def download_project_files(project_id: str, request: Request):
+    from project_export import build_archive
+
+    project = _find_project(load_db(), project_id)
+    if project is None:
+        return JSONResponse(status_code=404, content=fail("项目不存在"))
+    permissions.ensure_project_owner(project, getattr(request.state, "user", None))
+    try:
+        archive = build_archive(project)
+    except (ValueError, OSError) as exc:
+        return JSONResponse(status_code=400, content=fail(f"无法提取项目文件：{exc}"))
+    return FileResponse(
+        archive, media_type="application/zip", filename=f"{project['name']}_文件提取.zip",
+        headers={"Cache-Control": "no-store"},
+        background=BackgroundTask(archive.unlink, missing_ok=True),
     )
 
 

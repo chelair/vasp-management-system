@@ -32,6 +32,7 @@ interface Props {
   submitting: boolean;
   onStop: (task: Task) => void;
   stopping: boolean;
+  actionQueued?: boolean;
   onBuildEle: (task: Task) => void;
   onRename: (task: Task) => void;
   onDelete: (task: Task) => void;
@@ -60,6 +61,7 @@ export default function TaskOverview({
   submitting,
   onStop,
   stopping,
+  actionQueued = false,
   onBuildEle,
   onRename,
   onDelete,
@@ -190,12 +192,12 @@ export default function TaskOverview({
               onConfirm={() => onStop(task)}
             >
               <Button danger icon={<StopOutlined />} loading={stopping} disabled={submitting}>
-                停止作业
+                {actionQueued ? '停止作业（等待中）' : '停止作业'}
               </Button>
             </Popconfirm>
           ) : (
             <Button type="primary" icon={<RocketOutlined />} loading={submitting} disabled={stopping} onClick={() => onSubmit(task)}>
-              提交作业
+              {actionQueued ? '提交作业（等待中）' : '提交作业'}
             </Button>
           )}
           {task.task_type === 'ele' && (

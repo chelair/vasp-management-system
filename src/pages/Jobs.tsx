@@ -81,6 +81,12 @@ import { useJobStructureRefresh } from '../hooks/useJobStructureRefresh';
 
 const INPUT_FILES = ['INCAR', 'POSCAR', 'KPOINTS', 'POTCAR'];
 
+interface QueuedJobAction {
+  task: Task;
+  kind: 'submit' | 'stop';
+  running: boolean;
+}
+
 function defaultTaskFor(taskId: string): Task {
   return {
     task_id: taskId,
@@ -137,9 +143,10 @@ export default function Jobs() {
   const [inputSyncing, setInputSyncing] = useState<string | null>(null);
   const [clusterSnapshot, setClusterSnapshot] = useState<ClusterSnapshot | null>(null);
   const [snapshotLoading, setSnapshotLoading] = useState(false);
-  const [submittingTaskId, setSubmittingTaskId] = useState<string | null>(null);
+  const [jobActions, setJobActions] = useState<QueuedJobAction[]>([]);
+  const jobActionTail = useRef(Promise.resolve());
+  const pendingJobTaskIds = useRef(new Set<string>());
   const [priorJobTask, setPriorJobTask] = useState<Task | null>(null);
-  const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const [fracCreatingId, setFracCreatingId] = useState<string | null>(null);
   const [eleBuildTask, setEleBuildTask] = useState<Task | null>(null);
   /** 差分电荷分块选择弹窗（电子结构任务，2026-10-13） */
@@ -845,13 +852,30 @@ export default function Jobs() {
     }
   };
 
+  const enqueueJobAction = (task: Task, kind: QueuedJobAction['kind'], run: () => Promise<void>) => {
+    // 用 ref 立即去重，避免同一轮渲染前的连点重复入队。
+    if (pendingJobTaskIds.current.has(task.task_id)) return;
+    pendingJobTaskIds.current.add(task.task_id);
+    setJobActions((prev) => [...prev, { task, kind, running: false }]);
+    jobActionTail.current = jobActionTail.current.then(async () => {
+      setJobActions((prev) => prev.map((item) =>
+        item.task.task_id === task.task_id ? { ...item, running: true } : item));
+      try {
+        await run();
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '作业操作失败');
+      } finally {
+        pendingJobTaskIds.current.delete(task.task_id);
+        setJobActions((prev) => prev.filter((item) => item.task.task_id !== task.task_id));
+      }
+    });
+  };
+
   /** 提交作业：远程 bsub < vasp.lsf，成功后刷新任务状态 */
-  const handleSubmitTask = async (task: Task) => {
-    if (submittingTaskId) return;
-    setSubmittingTaskId(task.task_id);
+  const handleSubmitTask = (task: Task) => enqueueJobAction(task, 'submit', async () => {
     try {
       const r = await submitTask(task.task_id);
-      message.success(`作业 ${r.job_id} 已提交到队列`);
+      message.success(`${task.model_name}：作业 ${r.job_id} 已提交到队列`);
       await refreshProjects();
     } catch (err) {
       const reason = err instanceof Error ? err.message : '提交作业失败';
@@ -874,11 +898,9 @@ export default function Jobs() {
             } else message.success('对账完成，台账阻塞已解除；未提交新作业');
           },
         });
-      } else message.error(reason);
-    } finally {
-      setSubmittingTaskId(null);
+      } else message.error(`${task.model_name}：${reason}`);
     }
-  };
+  });
 
   /** 关闭（归档）任务：只改状态，文件不动；未正常结束时前端已弹窗提醒 */
   const handleArchiveTask = async (task: Task) => {
@@ -917,21 +939,17 @@ export default function Jobs() {
   };
 
   /** 停止作业：远程 bkill 终止运行中的作业 */
-  const handleStopTask = async (task: Task) => {
-    if (stoppingTaskId) return;
-    setStoppingTaskId(task.task_id);
+  const handleStopTask = (task: Task) => enqueueJobAction(task, 'stop', async () => {
     try {
       const r = await stopTask(task.task_id);
-      if (r.no_job) message.info('当前没有记录中的作业，已刷新任务状态');
-      else if (r.already_finished || r.job_not_found) message.info(`作业 ${r.job_id} 已结束或已不在调度器中，状态已刷新`);
-      else message.success(`作业 ${r.job_id} 停止请求已接受，状态已更新`);
+      if (r.no_job) message.info(`${task.model_name}：当前没有记录中的作业，已刷新任务状态`);
+      else if (r.already_finished || r.job_not_found) message.info(`${task.model_name}：作业 ${r.job_id} 已结束或已不在调度器中，状态已刷新`);
+      else message.success(`${task.model_name}：作业 ${r.job_id} 停止请求已接受，状态已更新`);
       await refreshProjects();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '停止作业失败');
-    } finally {
-      setStoppingTaskId(null);
+      message.error(`${task.model_name}：${err instanceof Error ? err.message : '停止作业失败'}`);
     }
-  };
+  });
 
   /** 频率计算：为自由能结构 opt 任务构建 frac 输入文件 */
   const handleCreateFrac = async (optTask: Task) => {
@@ -1178,6 +1196,7 @@ export default function Jobs() {
   /** 单个任务的详情标签页（概览/POSCAR/INCAR/KPOINTS/提交脚本） */
   const renderTaskDetail = (task: Task) => {
     const ws = workspaces[task.task_id] ?? makeWorkspace(task);
+    const jobAction = jobActions.find((item) => item.task.task_id === task.task_id);
     // NEB 映像任务没有"单个输入结构"（结构是整条映像路径，见 NEB 组详情/巡检映像看板），
     // 因此不给它 POSCAR 标签页，避免显示无意义的空 POSCAR
     const showPoscar = task.task_type !== 'neb';
@@ -1203,9 +1222,10 @@ export default function Jobs() {
                 onContinuation={() => setContinuationTask(task)}
                 onSubmitScript={() => setActiveTab('submit')}
                 onSubmit={handleSubmitTask}
-                submitting={submittingTaskId === task.task_id}
+                submitting={jobAction?.kind === 'submit'}
                 onStop={handleStopTask}
-                stopping={stoppingTaskId === task.task_id}
+                stopping={jobAction?.kind === 'stop'}
+                actionQueued={Boolean(jobAction && !jobAction.running)}
                 onBuildEle={setEleBuildTask}
                 onArchive={(t) => void handleArchiveTask(t)}
                 onUnarchive={(t) => void handleUnarchiveTask(t)}
@@ -1373,6 +1393,24 @@ export default function Jobs() {
         }
       />
 
+      {jobActions.length > 0 && (
+        <Alert
+          className="job-action-queue"
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`作业操作队列 · ${jobActions.length} 项`}
+          description={
+            <Space direction="vertical" size={4} aria-live="polite">
+              {jobActions.map((item, index) => (
+                <span key={item.task.task_id}>
+                  {index + 1}. {item.task.model_name} · {item.kind === 'submit' ? '提交作业' : '停止作业'} · {item.running ? '执行中' : '等待中'}
+                </span>
+              ))}
+            </Space>
+          }
+        />
+      )}
       <div className="jobs-grid">
         <Card
           title="项目与子项"

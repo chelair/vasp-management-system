@@ -19,7 +19,7 @@ from structure_check_evidence import open_directory, read_file
 from task_paths import task_dir
 import os
 
-VERSION = "source-check.1"
+VERSION = "source-check.2"
 STAGES = {"opt": "结构优化", "static": "静态", "dos": "DOS/PDOS", "frequency": "频率", "neb": "NEB", "md": "分子动力学", "unknown": "未声明"}
 ALIASES = {"relax": "opt", "optimization": "opt", "ele": "static", "scf": "static", "pdos": "dos", "frac": "frequency", "freq": "frequency"}
 
@@ -196,10 +196,11 @@ def check_records(records: list[dict]) -> list[dict]:
 
     active = [row for row in records if row["inputs"]["INCAR"]["status"] == "AVAILABLE"]
     for rule in PARAMETER_RULES:
-        rows = [row for row in active if rule.tag in row["params"]]
+        comparable = [row for row in active if rule.tag != "SIGMA" or row["stage"] != "frequency"]
+        rows = [row for row in comparable if rule.tag in row["params"]]
         if not rows:
-            if rule.tag in REQUIRED and active:
-                emit("consistency." + rule.tag, rule.family, "WARN", f"{rule.tag} 未显式设置", "不能把省略值当成已核实的一致参数。", active, rule.tag)
+            if rule.tag in REQUIRED and comparable:
+                emit("consistency." + rule.tag, rule.family, "WARN", f"{rule.tag} 未显式设置", "不能把省略值当成已核实的一致参数。", comparable, rule.tag)
             continue
         groups = set()
         try:
@@ -209,8 +210,8 @@ def check_records(records: list[dict]) -> list[dict]:
             continue
         emit("consistency." + rule.tag, rule.family, rule.level if len(groups) > 1 else "PASS",
              f"{rule.tag} {'跨目录不一致' if len(groups) > 1 else '显式值一致'}",
-             "可比性参数跨阶段比较；阶段声明不会豁免此项。" if len(rows) > 1 else "只有一个显式值，尚无跨目录对照。", rows, rule.tag)
-        missing = [row for row in active if rule.tag not in row["params"]]
+             ("SIGMA 在非频率目录间比较；频率阶段按0.05独立校验。" if rule.tag == "SIGMA" else "可比性参数跨阶段比较；阶段声明不会豁免此项。") if len(rows) > 1 else "只有一个显式值，尚无跨目录对照。", rows, rule.tag)
+        missing = [row for row in comparable if rule.tag not in row["params"]]
         if missing:
             emit("missing." + rule.tag, rule.family, "WARN", f"部分目录未设置 {rule.tag}", "这些目录的有效值尚未核实，不与显式设置自动视为相同。", missing, rule.tag)
 
@@ -263,7 +264,7 @@ def check_records(records: list[dict]) -> list[dict]:
 
         expectations = {"static": {"IBRION": {"-1"}, "NSW": {"0"}}, "dos": {"IBRION": {"-1"}, "NSW": {"0"}},
                         "opt": {"IBRION": {"1", "2", "3"}}, "neb": {"IBRION": {"1", "2", "3"}},
-                        "frequency": {"IBRION": {"5", "6", "7", "8"}}, "md": {"IBRION": {"0"}}}
+                        "frequency": {"IBRION": {"5", "6", "7", "8"}, "SIGMA": {"0.05"}}, "md": {"IBRION": {"0"}}}
         if row["stage"] == "unknown":
             emit("stage.declared", "阶段匹配", "WARN", "计算阶段未确定", "请在阶段声明中明确用途；不按 INCAR 内容反推阶段以掩盖冲突。", [row])
         for tag, allowed in expectations.get(row["stage"], {}).items():
@@ -365,7 +366,19 @@ def check_records(records: list[dict]) -> list[dict]:
             different = len({value for _, value in entries}) > 1
             emit("hubbard.drift." + tag, "功能与泛函", "WARN" if different else "PASS", f"{tag} 的 {element} 参数映射",
                  "按POSCAR元素身份映射，不直接比较不同元素排序的数组文本。", [row for row, _ in entries], tag, [f"{element}: {value}" for _, value in entries])
-    return findings
+    grouped = {}
+    for item in findings:
+        key = (item["rule_id"], item["family"], item["level"], item["title"], item["parameter"])
+        evidence = [{**entry, "message": item["message"]} for entry in item["evidence"]]
+        if key not in grouped:
+            grouped[key] = {**item, "evidence": evidence}
+        else:
+            existing = grouped[key]
+            existing["directories"] = list(dict.fromkeys(existing["directories"] + item["directories"]))
+            existing["evidence"].extend(evidence)
+            if existing["message"] != item["message"]:
+                existing["message"] = "同类检查已合并；具体原因见各目录证据。"
+    return list(grouped.values())
 
 
 def check_project(project: dict, declarations: dict | None = None) -> dict:
@@ -379,4 +392,4 @@ def check_project(project: dict, declarations: dict | None = None) -> dict:
                              "inputs": {name: {key: value for key, value in info.items() if key != "text"} for name, info in row["inputs"].items()}} for row in records],
             "findings": findings, "warnings": warnings,
             "stages": [{"value": key, "label": label} for key, label in STAGES.items()],
-            "rules": [{"id": "consistency." + rule.tag, "parameter": rule.tag, "family": rule.family, "level": rule.level, "scope": "project_cross_stage"} for rule in PARAMETER_RULES]}
+            "rules": [{"id": "consistency." + rule.tag, "parameter": rule.tag, "family": rule.family, "level": rule.level, "scope": "project_non_frequency" if rule.tag == "SIGMA" else "project_cross_stage"} for rule in PARAMETER_RULES]}

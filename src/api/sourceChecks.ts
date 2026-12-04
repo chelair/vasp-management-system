@@ -10,7 +10,7 @@ export interface SourceFinding {
   message: string;
   parameter?: string;
   directories: string[];
-  evidence: { directory: string; stage: SourceStage; value: string; file?: string; sha256?: string }[];
+  evidence: { directory: string; stage: SourceStage; value: string; message?: string; file?: string; sha256?: string }[];
 }
 export interface SourceCheckResult {
   version: string;

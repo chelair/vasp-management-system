@@ -303,7 +303,7 @@ NEB巡检结果补充：`force_thresholds`来自实际输出目录INCAR负EDIFFG
 
 项目文件提取只读本地，不连接SSH或补下载。ZIP顶层为`计算文件/`、`结果文件/`和`结构文件/`，沿用项目内任务相对路径。计算文件按VASP文件名筛选（包含输入、输出及`result`），移除`files/`与`neb_images/`包装层，保留自由能`frac/`、NEB端点/映像编号、差分分块`diffcharge_files/<编号>/`；同名文件优先本地files镜像，NEB原始结构优先neb_images镜像。续算通过原task_paths归并到同一任务族，不提供历次conN快照；缺本地任务目录跳过并提示，无文件返回400。结果保留bader、pdos、workfunction的处理数据/必要结构，Bader与功函数meta中的科学字段整理为summary.json；结构图片与CIF放images，差分密度放diffcharge、差分图片合入images。结构文件额外汇总本地已有`.cif`（扩展名大小写兼容），从任务文件、结构预览、NEB映像、Bader和差分分块中收集，去掉files/reports/structure/images/neb_images包装层，保留任务、映像编号、Bader与分块目录；同一导出路径去重，预览缓存中的同名CIF覆盖文件区副本。不转换POSCAR、不补下载，只有CIF的项目也可导出，原结果所需CIF仍保留。不包含脚本、旧文件副本、巡检摘要、内部运行状态、隐藏文件或空目录；符号链接跳过，越过当前项目的任务路径拒绝。文件在压缩时变化则返回400并删除未完成ZIP。预览与下载均no-store，预览不是远端完整性或历史版本证明。
 
-源文件检查结果版本`source-check.1`，finding包含`rule_id/family/level(PASS|WARN|FAIL)/title/message/parameter/directories[]/evidence[]`；证据含目录、阶段、值、源文件路径和SHA256。summary含各等级检查项数量及目录/可读INCAR数量。复用交付文件和原有有界读取器，不连接远端、不改计算/项目文件，不阻断导出或作业；GET/POST均no-store并沿用原token scope。核心与可比性标签跨阶段比较，IBRION/NSW等只按阶段检查；MAGMOM按N/非共线3N，U/J/L按元素种类数与元素身份映射，NEB按各原子三个T/F方向。缺失/未核实不默认当作一致。完整规则、来源限制、声明优先级和扩展方式见[源文件检查](docs/source-checks.md)。
+源文件检查结果版本`source-check.2`，finding包含`rule_id/family/level(PASS|WARN|FAIL)/title/message/parameter/directories[]/evidence[]`；证据含目录、阶段、值、逐目录原因message、源文件路径和SHA256。同规则/标题/参数/等级合并展示，summary按合并后的各等级检查项计数，并含目录/可读INCAR数量。复用交付文件和原有有界读取器，不连接远端、不改计算/项目文件，不阻断导出或作业；GET/POST均no-store并沿用原token scope。核心与可比性标签跨阶段比较，SIGMA在非频率目录间比较、频率独立要求0.05；IBRION/NSW等只按阶段检查；MAGMOM按N/非共线3N，U/J/L按元素种类数与元素身份映射，NEB按各原子三个T/F方向。缺失/未核实不默认当作一致。完整规则、来源限制、声明优先级和扩展方式见[源文件检查](docs/source-checks.md)。
 
 ### 3.2 巡检结果
 

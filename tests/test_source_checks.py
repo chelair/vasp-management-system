@@ -176,6 +176,49 @@ class SourceCheckTests(unittest.TestCase):
         self.put("md/A/files/INCAR", "IBRION=0\nNSW=10\nPOTIM=-1")
         self.assertEqual(self.findings("stage.POTIM")[0]["level"], "FAIL")
 
+    def test_frequency_sigma_is_checked_separately_from_other_stages(self):
+        path = "free_energy/M2_NO3RR/1/frac"
+        self.task(path, "frac", {**BASE, "IBRION": "5", "SIGMA": "5D-2"})
+        self.task("opt/A", params={**BASE, "SIGMA": "0.1"})
+        self.task("static/B", "ele", {**BASE, "IBRION": "-1", "NSW": "0", "SIGMA": "0.10"})
+        self.assertEqual(self.findings("stage.SIGMA")[0]["level"], "PASS")
+        comparison = self.findings("consistency.SIGMA")[0]
+        self.assertEqual(comparison["level"], "PASS")
+        self.assertNotIn(path, comparison["directories"])
+        self.put("static/B/files/INCAR", "IBRION=-1\nNSW=0\nSIGMA=0.2")
+        self.assertEqual(self.findings("consistency.SIGMA")[0]["level"], "FAIL")
+        self.put(path + "/files/INCAR", "IBRION=5\nSIGMA=0.1")
+        self.assertEqual(self.findings("stage.SIGMA")[0]["level"], "FAIL")
+        self.put(path + "/files/INCAR", "IBRION=5")
+        self.assertEqual(self.findings("stage.SIGMA")[0]["level"], "WARN")
+        self.assertFalse(any(path in item["directories"] for item in self.findings("missing.SIGMA")))
+        result = checks.check_project(self.project, {path: "static"})
+        comparison = next(item for item in result["findings"] if item["rule_id"] == "consistency.SIGMA")
+        self.assertNotIn(path, comparison["directories"])
+        self.assertTrue(any(item["rule_id"] == "missing.SIGMA" and path in item["directories"] for item in result["findings"]))
+
+    def test_same_rule_and_level_are_grouped_without_losing_directory_reasons(self):
+        for index in range(8):
+            path = f"opt/M{index}"
+            self.task(path)
+            (self.root / path / "files/POTCAR").unlink()
+        (self.root / "opt/M1/files/POSCAR").unlink()
+        result = checks.check_project(self.project)
+        missing = [item for item in result["findings"] if item["rule_id"] == "inputs.available"]
+        self.assertEqual(len(missing), 1)
+        self.assertEqual(len(missing[0]["directories"]), 8)
+        self.assertEqual(len(missing[0]["evidence"]), 8)
+        evidence = {row["directory"]: row for row in missing[0]["evidence"]}
+        self.assertEqual(evidence["opt/M0"]["value"], "POTCAR")
+        self.assertEqual(evidence["opt/M1"]["value"], "POSCAR, POTCAR")
+        self.assertIn("POSCAR", evidence["opt/M1"]["message"])
+        for level in ("PASS", "WARN", "FAIL"):
+            self.assertEqual(result["summary"][level], sum(item["level"] == level for item in result["findings"]))
+        self.put("opt/M2/files/INCAR", "IBRION=-1\nNSW=0")
+        stages = self.findings("stage.IBRION")
+        self.assertEqual({item["level"] for item in stages}, {"PASS", "FAIL"})
+        self.assertEqual(next(item for item in stages if item["level"] == "FAIL")["directories"], ["opt/M2"])
+
     def test_potcar_order_and_input_source_identity(self):
         self.task("opt/A", pot="TITEL = PAW_PBE O 2000\nTITEL = PAW_PBE Fe_pv 2000\n")
         item = self.findings("potcar.order")[0]

@@ -26,13 +26,15 @@ const assert = require('node:assert/strict');
   const sourceResult = (declared = false) => {
     const evidence = ['opt/A', 'static/B'].map((directory, index) => ({ directory, stage: index && !declared ? 'static' : 'opt', value: index ? '600' : '500', file: directory + '/files/INCAR', sha256: 'a'.repeat(64) }));
     const item = (rule_id, family, level, title, message) => ({ rule_id, family, level, title, message, directories: ['opt/A', 'static/B'], evidence });
-    return { version: 'source-check.1', checked_at: '2026-12-04T12:00:00', project_name: '示例项目', status: 'FAIL',
-      summary: { PASS: 1, WARN: 1, FAIL: declared ? 1 : 2, directories: 2, readable_incar: 2 },
+    return { version: 'source-check.2', checked_at: '2026-12-04T12:00:00', project_name: '示例项目', status: 'FAIL',
+      summary: { PASS: 1, WARN: 2, FAIL: declared ? 1 : 2, directories: 2, readable_incar: 2 },
       stages: [{ value: 'opt', label: '结构优化' }, { value: 'static', label: '静态' }],
       directories: [{ directory: 'opt/A', stage: 'opt', stage_source: '目录命名' }, { directory: 'static/B', stage: declared ? 'opt' : 'static', stage_source: declared ? '本次声明' : '目录命名' }],
       findings: [item('consistency.ENCUT', '核心精度', 'FAIL', 'ENCUT 跨目录不一致', '可比性标签跨阶段一致。'),
         ...(!declared ? [item('stage.IBRION', '阶段匹配', 'FAIL', '静态阶段的 IBRION', '静态应为-1。')] : []),
         item('magmom.drift', '自旋与磁性', 'WARN', 'MAGMOM 按对应原子比较', '按元素与原子序号对齐。'),
+        { ...item('inputs.available', '输入完整性', 'WARN', '本地输入不完整或不可读取', '同类检查已合并；具体原因见各目录证据。'),
+          evidence: evidence.map((row, index) => ({ ...row, value: index ? 'POSCAR, POTCAR' : 'POTCAR', message: index ? 'POSCAR 与 POTCAR 缺失' : 'POTCAR 不可读取' })) },
         item('potcar.order', '跨文件', 'PASS', 'POSCAR / POTCAR 元素顺序', '顺序一致。')], warnings: [], rules: [],
     };
   };
@@ -123,6 +125,16 @@ const assert = require('node:assert/strict');
     for (let i = 0; !sourceRelease && i < 100; i++) await page.waitForTimeout(20);
     assert.ok(sourceRelease); sourceRelease(); sourceRelease = null;
     const finding = title => checkDialog.locator('.source-check-findings .ant-collapse-header').filter({ hasText: title });
+    const missing = finding('本地输入不完整或不可读取');
+    await missing.waitFor();
+    assert.equal(await missing.count(), 1);
+    assert.match(await missing.innerText(), /2 个目录/);
+    await missing.click();
+    await checkDialog.getByText('POSCAR 与 POTCAR 缺失', { exact: true }).waitFor();
+    await checkDialog.getByText('POTCAR 不可读取', { exact: true }).waitFor();
+    await checkDialog.getByRole('textbox', { name: '搜索检查结果' }).fill('POSCAR 与 POTCAR 缺失');
+    assert.equal(await missing.count(), 1);
+    await checkDialog.getByRole('textbox', { name: '搜索检查结果' }).fill('');
     await finding('ENCUT 跨目录不一致').click();
     await checkDialog.getByText('600', { exact: true }).waitFor();
     assert.match(await checkDialog.innerText(), /static\/B\/files\/INCAR/);

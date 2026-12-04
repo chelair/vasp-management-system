@@ -46,7 +46,7 @@ export default function SourceCheckDialog({ project, onClose }: { project: Proje
 
   const findings = useMemo(() => (result?.findings ?? [])
     .filter(item => (!attention || item.level !== 'PASS') && (family === 'all' || item.family === family) &&
-      `${item.title} ${item.parameter ?? ''} ${item.message} ${item.directories.join(' ')}`.toLowerCase().includes(keyword.toLowerCase()))
+      `${item.title} ${item.parameter ?? ''} ${item.message} ${item.directories.join(' ')} ${item.evidence.map(row => `${row.value} ${row.message ?? ''}`).join(' ')}`.toLowerCase().includes(keyword.toLowerCase()))
     .sort((a, b) => PRIORITY[a.level] - PRIORITY[b.level]), [result, attention, family, keyword]);
   const stageNames = Object.fromEntries((result?.stages ?? []).map(item => [item.value, item.label]));
   const familyOptions = [{ value: 'all', label: '全部规则族' }, ...[...new Set(result?.findings.map(item => item.family) ?? [])].map(value => ({ value, label: value }))];
@@ -67,7 +67,7 @@ export default function SourceCheckDialog({ project, onClose }: { project: Proje
           {result.warnings.map(warning => <Alert key={warning} type="warning" showIcon message={warning} />)}
           <Collapse className="source-check-stages" activeKey={stageOpen} onChange={keys => setStageOpen(typeof keys === 'string' ? [keys] : keys)} items={[{ key: 'stages', label: '阶段声明与参数分类', children: <>
             <p>优先使用本次声明、项目/任务元数据，再识别目录名与任务类型。这里的修改只用于本次检查；修改后点击“重新检查”。</p>
-            <p>ENCUT、SIGMA、EDIFF、EDIFFG 及可比性标签跨阶段核对；IBRION、NSW 等仅校验与阶段匹配。U/J/L 数组按元素种类映射，MAGMOM 按原子及自旋分量核对。</p>
+            <p>ENCUT、EDIFF、EDIFFG 及可比性标签跨阶段核对；SIGMA 在非频率目录间比较，频率阶段按 0.05 独立校验。IBRION、NSW 等仅校验与阶段匹配。U/J/L 数组按元素种类映射，MAGMOM 按原子及自旋分量核对。</p>
             <Table size="small" rowKey="directory" dataSource={result.directories} pagination={{ pageSize: 6, showSizeChanger: false }} scroll={{ x: 600 }} columns={[
               { title: '目录', dataIndex: 'directory', render: value => <code>{value}</code> },
               { title: '阶段来源', dataIndex: 'stage_source', width: 120 },
@@ -89,7 +89,7 @@ export default function SourceCheckDialog({ project, onClose }: { project: Proje
                   <p>{item.message}</p><small className="source-check-rule">规则 {item.rule_id}</small>
                   <Table rowKey={(_, rowIndex) => String(rowIndex)} size="small" dataSource={item.evidence} pagination={item.evidence.length > 6 ? { pageSize: 6, showSizeChanger: false } : false} scroll={{ x: 650 }} columns={[
                     { title: '目录 / 阶段', width: 260, render: (_, row) => <><code>{row.directory}</code><div>{stageNames[row.stage] ?? row.stage}</div></> },
-                    { title: '参数值 / 证据', dataIndex: 'value', render: value => <code className="source-check-value">{String(value)}</code> },
+                    { title: '参数值 / 证据', render: (_, row) => <><code className="source-check-value">{String(row.value)}</code>{row.message && row.message !== item.message && <div>{row.message}</div>}</> },
                     { title: '来源文件', width: 260, render: (_, row) => <><code>{row.file ?? '缺少源文件'}</code>{row.sha256 && <small className="source-check-hash" title={row.sha256}>sha256 {row.sha256.slice(0, 12)}…</small>}</> },
                   ]} />
                 </>,

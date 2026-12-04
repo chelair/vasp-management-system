@@ -9,10 +9,13 @@ Web 化改造：
 
 import base64
 import json
+import re
+import shlex
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
 
 import ssh
 from checks_store import archive_results, invalidate_cache, record_run
@@ -20,6 +23,7 @@ from cif_convert import convert_structure_to_cif
 from config import CONFIG_DIR, DEFAULTS_DIR, PROJECTS_DIR, ensure_data_dirs, load_servers
 from continuation import compute_g_correction
 from dates import now_iso
+from input_state import SNAPSHOT_FILES, _download_mirror_file, _download_text, merge_snapshot, pending_files, snapshot_file_meta
 from paths import to_remote_rel
 from storage import db_transaction, get_project, load_db, update_task_status
 from task_paths import local_files_dir, task_dir, task_remote_dir
@@ -239,8 +243,9 @@ def _sync_and_convert_structure(
     task: Dict[str, Any],
     latest_dir: str = "",
     used: Optional[Dict[str, str]] = None,
+    *, include_outputs: bool = False, metadata: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[str], bool]:
-    """下载 POSCAR / CONTCAR 并用 vasp2cif 转为 CIF，返回说明与同步成功标记。
+    """同步输入文件、结束时的输出，并转换本次取得的 POSCAR / CONTCAR。
 
     目录口径（v0.9.28 起统一为"最新续算目录优先"）：两者都取**最新续算目录 conN**，
     取不到才回退任务主目录 —— 与提交作业、续算、归档、`current_output` 的口径一致。
@@ -261,24 +266,34 @@ def _sync_and_convert_structure(
         """优先最新续算目录，回退主目录（下载为空时再回退一次，见下）。"""
         return f"{remote_dir}/{latest_dir}/{name}" if latest_dir else f"{remote_dir}/{name}"
 
-    pairs = [("POSCAR", _remote_of("POSCAR")), ("CONTCAR", _remote_of("CONTCAR"))]
+    names = ["INCAR", "KPOINTS", "POTCAR", "POSCAR", "CONTCAR"]
+    if include_outputs:
+        names.extend(("OUTCAR", "OSZICAR", "result"))
+    protected = pending_files(task)
+    mirror_task = {**task, "project_name": project["name"]}
+    pairs = [(name, _remote_of(name)) for name in names]
     if latest_dir:
         markers.append(f"结构对比使用续算输出 {latest_dir}/ 的 POSCAR 与 CONTCAR")
     for filename, remote_path in pairs:
-        local_path = local_files / filename
+        if filename in protected:
+            markers.append(f"{filename} 有未生效草稿，保留本地副本")
+            text = _download_text(project["server"], remote_path)
+            if text and metadata is not None:
+                metadata[filename] = {**snapshot_file_meta(filename, text), "protected": True}
+            continue
         ok = False
         # 这次实际用的目录（"" = 任务主目录）：写进 task.last_structure_dirs，
         # 「查看原子受力」按它取力，保证受力与界面显示的 CONTCAR 来自同一个目录。
         source_dir = latest_dir
         try:
-            ok = ssh.download_file(project["server"], remote_path, str(local_path))
+            ok = _download_mirror_file(project["server"], mirror_task, remote_path, filename)
         except Exception as e:  # noqa: BLE001 - 下载失败仅记录标记
             markers.append(f"{filename} 下载失败：{e}")
-        if not ok and latest_dir and remote_path != f"{remote_dir}/{filename}":
+        if not ok and latest_dir and filename in {"POSCAR", "CONTCAR"}:
             # conN 里没有（老目录或异常情况）→ 回退主目录，别把本地镜像留成空的
             fallback = f"{remote_dir}/{filename}"
             try:
-                ok = ssh.download_file(project["server"], fallback, str(local_path))
+                ok = _download_mirror_file(project["server"], mirror_task, fallback, filename)
             except Exception as e:  # noqa: BLE001
                 markers.append(f"{filename} 回退主目录下载失败：{e}")
             if ok:
@@ -288,11 +303,13 @@ def _sync_and_convert_structure(
             used[filename] = source_dir
         if ok:
             downloaded.add(filename)
+            if metadata is not None and filename in SNAPSHOT_FILES:
+                metadata[filename] = snapshot_file_meta(filename, (local_files / filename).read_text(encoding="utf-8", errors="replace"))
             if filename == "CONTCAR":
                 current_contcar = source_dir == latest_dir
         if not ok:
             markers.append(
-                "POSCAR缺失或内容为空" if filename == "POSCAR" else "CONTCAR未生成或内容为空"
+                f"{filename} 未生成、为空或下载失败"
             )
 
     # 用 vasp2cif 脚本把下载的结构转为 CIF（触发=新结果，覆盖旧 CIF；失败保留旧文件）
@@ -301,6 +318,8 @@ def _sync_and_convert_structure(
     report_dir = local_files.parent / "reports" / "structure"
     report_dir.mkdir(parents=True, exist_ok=True)
     for name in ("POSCAR", "CONTCAR"):
+        if name not in downloaded:
+            continue
         src = local_files / name
         panel_out = local_files / f"{name}.cif"
         report_out = report_dir / f"{name}.cif"
@@ -315,7 +334,12 @@ def _sync_and_convert_structure(
             converted.add(name)
         except OSError as e:  # noqa: BLE001 - 报告目录写失败不影响面板
             markers.append(f"{name}.cif 写入报告目录失败：{e}")
-    return markers, current_contcar and downloaded == converted == {"POSCAR", "CONTCAR"}
+    inputs_ok = {"INCAR", "KPOINTS", "POTCAR", "POSCAR"} <= downloaded | protected
+    outputs_ok = not include_outputs or {"OUTCAR", "OSZICAR"} <= downloaded
+    if task.get("task_type") == "frac" and "CONTCAR" not in downloaded:
+        markers.append("频率计算未取得 CONTCAR，仅保留实际 POSCAR，不生成替代 CONTCAR")
+        return markers, inputs_ok and outputs_ok and "POSCAR" in converted
+    return markers, inputs_ok and outputs_ok and current_contcar and converted == {"POSCAR", "CONTCAR"}
 
 
 def _merge_notes(existing: Optional[str], markers: List[str]) -> str:
@@ -343,114 +367,104 @@ def _sync_neb_image_structures(
     project: Dict[str, Any],
     task: Dict[str, Any],
     latest_dir: str = "",
+    *, include_outputs: bool = False, used: Optional[Dict[str, str]] = None, metadata: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[str], bool]:
-    """同步 NEB 各映像的**优化后结构**（IS → 中间态 → FS），生成 CIF。
+    """Mirror shared inputs and both image structures into files/00…NN/.
 
-    - 中间映像取 CONTCAR（优化后几何）；**缺 CONTCAR 的中间映像跳过**，不回退 POSCAR
-      —— 中间映像的 POSCAR 是 nebmake 插值出来的初始结构，当成"优化后结构"展示会误导
-      （2026-09-15 用户要求）；
-    - **端点映像（最小 / 最大编号）例外**：端点的 POSCAR 就是初/末态优化后的结构（不是插值），
-      所以缺 CONTCAR 时**回退用 POSCAR**（2026-09-22 修：之前端点缺 CONTCAR 会被整体跳过，
-      本地一直留着上一次同步的旧结构 —— Ag@Al2O3 的 00/04 就是这么错的）；
-    - 用**单次远端 bash 脚本**把各映像结构 base64 回传（避免 N 次 SSH 往返）；
-    - 原始结构写入 <任务>/files/neb_images/<label>，CIF 写入
-      <任务>/reports/structure/images/<label>.cif（覆盖旧结果，失败保留旧文件）。
-    返回说明与成功标记；所有映像均取得有效结构并转换成功才算整次同步成功。
+    One remote call returns small inputs and an output manifest. Large finished
+    outputs use the existing SFTP downloader. Only endpoints may render POSCAR
+    when CONTCAR is absent; initial image POSCARs are always retained separately.
     """
     markers: List[str] = []
     server = project["server"]
     remote_dir = task_remote_dir(server, task).rstrip("/")
     con_dir = f"{remote_dir}/{latest_dir}" if latest_dir else remote_dir
-    if latest_dir:
-        markers.append(f"NEB 映像结构取自续算输出 {latest_dir}/")
-
-    script = "\n".join(
-        [
-            "set -e",
-            f'BASE="{con_dir}"',
-            # 端点 = 最小/最大编号的映像目录（端点 POSCAR 是优化后的初/末态，可以当结构用）
-            "FIRST=$(find \"$BASE\" -maxdepth 1 -type d -name '[0-9]*' -printf '%f\\n' 2>/dev/null | sort -n | head -1)",
-            "LAST=$(find \"$BASE\" -maxdepth 1 -type d -name '[0-9]*' -printf '%f\\n' 2>/dev/null | sort -n | tail -1)",
-            'for d in "$BASE"/[0-9]*; do',
-            '  [ -d "$d" ] || continue',
-            '  img=$(basename "$d")',
-            '  echo "@@@EXPECTED:$img"',
-            '  f="$d/CONTCAR"',
-            '  if [ ! -s "$f" ] && { [ "$img" = "$FIRST" ] || [ "$img" = "$LAST" ]; }; then',
-            '    f="$d/POSCAR"',
-            '  fi',
-            '  [ -s "$f" ] || continue',
-            '  echo "@@@IMG:$img:$(basename "$f")"',
-            '  base64 "$f" | tr -d "\\n"',
-            '  echo',
-            "done",
-        ]
-    )
+    script = "\n".join([
+        "set -e", f"BASE={shlex.quote(con_dir)}",
+        'send_file() { if [ -s "$BASE/$1" ]; then echo "@@@FILE:$1"; base64 "$BASE/$1" | tr -d "\\n"; echo; fi; }',
+        'for f in INCAR KPOINTS POTCAR; do send_file "$f"; done',
+        'for d in "$BASE"/[0-9]*; do',
+        '  [ -d "$d" ] || continue', '  img=$(basename "$d")',
+        '  case "$img" in *[!0-9]*) continue;; esac',
+        '  echo "@@@EXPECTED:$img"',
+        '  for f in POSCAR CONTCAR; do send_file "$img/$f"; done',
+        ('  for f in OUTCAR OSZICAR; do [ ! -s "$d/$f" ] || echo "@@@OUTPUT:$img/$f"; done' if include_outputs else ':'),
+        "done",
+        ('[ ! -s "$BASE/result" ] || echo "@@@OUTPUT:result"' if include_outputs else ':'),
+    ])
     result = ssh.run_remote(server, script, timeout=120)
     if result.get("exit_code") != 0 or not result.get("stdout"):
-        raise RuntimeError(
-            (result.get("stderr") or result.get("stdout") or "远端读取映像结构失败").strip()[:200]
-        )
+        raise RuntimeError((result.get("stderr") or "远端读取 NEB 文件失败").strip()[:200])
 
-    task_root = task_dir(project["name"], task)
-    raw_dir = task_root / "files" / "neb_images"
-    cif_dir = task_root / "reports" / "structure" / NEB_IMAGE_DIR
-    raw_dir.mkdir(parents=True, exist_ok=True)
+    root = local_files_dir(project["name"], task)
+    root.mkdir(parents=True, exist_ok=True)
+    cif_dir = task_dir(project["name"], task) / "reports" / "structure" / NEB_IMAGE_DIR
     cif_dir.mkdir(parents=True, exist_ok=True)
-
-    labels: List[str] = []
-    from_poscar: List[str] = []
-    current: Optional[str] = None
-    source = "CONTCAR"
-    buffer: List[str] = []
-    sections: List[tuple] = []
-    expected: set = set()
+    expected, downloaded, outputs = set(), set(), set()
+    current = None
+    protected = pending_files(task)
     for line in result["stdout"].splitlines():
         if line.startswith("@@@EXPECTED:"):
-            expected.add(line.split(":", 1)[1])
-            continue
-        if line.startswith("@@@IMG:"):
-            if current:
-                sections.append((current, "".join(buffer), source))
-            parts = line.split(":")
-            current = parts[1] if len(parts) > 1 else ""
-            source = parts[2] if len(parts) > 2 else "CONTCAR"
-            buffer = []
-            continue
-        if current:
-            buffer.append(line.strip())
-    if current:
-        sections.append((current, "".join(buffer), source))
+            label = line.split(":", 1)[1]
+            if re.fullmatch(r"[0-9]+", label):
+                expected.add(label)
+                (root / label).mkdir(exist_ok=True)
+            current = None
+        elif line.startswith("@@@OUTPUT:"):
+            name = line.split(":", 1)[1]
+            if name == "result" or re.fullmatch(r"[0-9]+/(OUTCAR|OSZICAR)", name):
+                outputs.add(name)
+            current = None
+        elif line.startswith("@@@FILE:"):
+            name = line.split(":", 1)[1]
+            current = name if name in {"INCAR", "KPOINTS", "POTCAR"} or re.fullmatch(r"[0-9]+/(POSCAR|CONTCAR)", name) else None
+        elif current is not None:
+            name, current = current, None
+            try:
+                data = base64.b64decode(line, validate=True)
+                if not data:
+                    continue
+                if metadata is not None and "/" not in name:
+                    metadata[name] = snapshot_file_meta(name, data.decode("utf-8", "replace"))
+                    if name in protected:
+                        metadata[name]["protected"] = True
+                if name in protected:
+                    markers.append(f"{name} 有未生效草稿，保留本地副本")
+                    continue
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+                tmp.write_bytes(data)
+                tmp.replace(target)
+                downloaded.add(name)
+                if used is not None and "/" not in name:
+                    used[name] = latest_dir
+            except (ValueError, OSError) as exc:
+                markers.append(f"{name} 同步失败：{exc}")
 
-    for label, payload, source in sections:
-        if not payload:
-            continue
-        try:
-            data = base64.b64decode(payload)
-        except Exception as e:  # noqa: BLE001 - 单个映像解码失败不影响其他映像
-            markers.append(f"映像 {label} 结构解码失败：{e}")
-            continue
-        raw_path = raw_dir / label
-        tmp_path = raw_dir / f"{label}.tmp"
-        tmp_path.write_bytes(data)
-        tmp_path.replace(raw_path)
-        out = cif_dir / f"{label}.cif"
-        if convert_structure_to_cif(raw_path, out, overwrite=True):
-            labels.append(label)
+    transfer_ok = True
+    for name in sorted(outputs):
+        ok = _download_mirror_file(server, {**task, "project_name": project["name"]}, f"{con_dir}/{name}", name)
+        if not ok:
+            markers.append(f"{name} 下载失败，下次巡检重试")
+            transfer_ok = False
+    labels = sorted(expected, key=int)
+    rendered, from_poscar = set(), []
+    for label in labels:
+        source = "CONTCAR" if f"{label}/CONTCAR" in downloaded else "POSCAR" if label in (labels[0], labels[-1]) and f"{label}/POSCAR" in downloaded else None
+        if source and convert_structure_to_cif(root / label / source, cif_dir / f"{label}.cif", overwrite=True):
+            rendered.add(label)
             if source == "POSCAR":
                 from_poscar.append(label)
-        else:
-            markers.append(f"映像 {label} CIF 转换失败（保留上一次结果）")
-
-    if labels:
-        labels.sort(key=lambda x: int(x) if x.isdigit() else 999)
-        markers.append(f"NEB 映像结构已同步：{labels[0]}–{labels[-1]}（共 {len(labels)} 个{_neb_source_note(from_poscar)}）")
-    else:
-        markers.append("未取到任何 NEB 映像结构（目录为空，或映像还没有 CONTCAR）")
-    missing = expected - set(labels)
+    missing = {"INCAR", "KPOINTS", "POTCAR"} - downloaded - protected
+    missing |= {f"{label}/POSCAR" for label in expected if f"{label}/POSCAR" not in downloaded}
     if missing:
-        markers.append(f"未同步映像结构：{'、'.join(sorted(missing))}，下次巡检重试")
-    return markers, bool(labels) and set(labels) == expected
+        markers.append("NEB 输入未完整同步：" + "、".join(sorted(missing)) + "，下次巡检重试")
+    if rendered:
+        markers.append(f"NEB 映像文件已同步到 files/00…NN/（共 {len(labels)} 个{_neb_source_note(from_poscar)}）")
+    if expected - rendered:
+        markers.append("未同步映像结构：" + "、".join(sorted(expected - rendered)) + "，下次巡检重试")
+    return markers, bool(expected) and rendered == expected and not missing and transfer_ok
 
 
 def _apply_result(
@@ -509,20 +523,21 @@ def _apply_result(
         "dir": latest_dir or "",
         "job_id": str(result.get("job_id") or task.get("job_id") or ""),
         "steps": steps,
+        "files_version": 1,
     }
     ended = db_status in ("completed", "unconverged", "zombied")
-    final_sync_needed = ended and (db_status == "completed" or steps > 0) and (
+    final_sync_needed = ended and (db_status == "completed" or steps > 0 or task_type == "frac") and (
         old_status != db_status or task.get("last_structure_completion") != completion
     )
-    should_analyze = task_type in (STRUCTURE_OPT_TYPE, NEB_TYPE) and (
-        final_sync_needed or dir_changed or (steps > 0 and bucket < effective_prev_bucket)
+    should_analyze = task_type in (STRUCTURE_OPT_TYPE, NEB_TYPE, "frac") and (
+        (task_type in (NEB_TYPE, "frac") and saved_bucket is None) or final_sync_needed or dir_changed or (steps > 0 and bucket < effective_prev_bucket)
         or (bucket >= 1 and bucket > effective_prev_bucket)
     )
 
     markers: List[str] = []
     structure_synced = False
     extra_fields: Dict[str, Any] = {}
-    if task_type in (STRUCTURE_OPT_TYPE, NEB_TYPE) and not ended:
+    if task_type in (STRUCTURE_OPT_TYPE, NEB_TYPE, "frac") and not ended:
         if task.get("last_structure_completion") is not None:
             extra_fields["last_structure_completion"] = None
     if should_analyze:
@@ -530,17 +545,25 @@ def _apply_result(
             # 任务可能被重新打开后再次结束，旧成功标记不能掩盖这次同步失败。
             extra_fields["last_structure_completion"] = None
         used_dirs: Dict[str, str] = {}
+        metadata = {}
         try:
             if task_type == NEB_TYPE:
-                markers, structure_synced = _sync_neb_image_structures(project, task, latest_dir)
+                markers, structure_synced = _sync_neb_image_structures(project, task, latest_dir, include_outputs=ended, used=used_dirs, metadata=metadata)
                 # NEB 各映像取自 <latest_dir>/<映像>/，受力也按同一目录取
                 used_dirs["CONTCAR"] = latest_dir or ""
             else:
                 markers, structure_synced = _sync_and_convert_structure(
-                    project, task, latest_dir, used=used_dirs
+                    project, task, latest_dir, used=used_dirs, include_outputs=ended, metadata=metadata
                 )
         except Exception as e:  # noqa: BLE001 - 结构同步异常不阻塞巡检
             markers.append(f"结构文件同步异常：{e}")
+        if metadata:
+            source = task_remote_dir(project["server"], task).rstrip("/")
+            extra_fields["input_state"] = merge_snapshot(task, {
+                "source": {"remote_dir": f"{source}/{latest_dir}" if latest_dir else source, "con": latest_dir,
+                           "job_id": completion["job_id"], "kind": "inspection", "synced_at": now_iso(), "protected": sorted(pending_files(task))},
+                "files": {**(task.get("input_state") or {}).get("files", {}), **metadata},
+            })
         if structure_synced:
             extra_fields["last_analysis_bucket"] = bucket
             extra_fields["last_analysis_dir"] = latest_dir or ""

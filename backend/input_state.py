@@ -4,7 +4,7 @@
 
 1. **远端 conN/**：这次计算真正用的输入文件（唯一真相）；
 2. **本地镜像**：远端"最新计算目录"的副本，落盘在 `<任务目录>/files/`
-   （INCAR / KPOINTS / POSCAR / CONTCAR + 由 vasp2cif 转出的 *.cif），
+   （INCAR / KPOINTS / POSCAR / CONTCAR / POTCAR + 由 vasp2cif 转出的 *.cif），
    元数据（哈希 / 参数 / 来源目录 / 时间）写在 `task["input_state"]`；
    **v0.8.7 起本地不再有 `inputs/` 与 `conN/` 子目录** —— 每个任务只有这一份文件，
    每次同步用远端最新目录覆盖（有未生效草稿的文件跳过，见 `build_snapshot`）；
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from uuid import uuid4
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,7 +29,7 @@ from dates import now_iso
 from paths import resolve_remote_path
 from task_paths import local_files_dir, task_dir
 
-SNAPSHOT_FILES = ("INCAR", "KPOINTS", "POSCAR", "CONTCAR")
+SNAPSHOT_FILES = ("INCAR", "KPOINTS", "POSCAR", "CONTCAR", "POTCAR")
 CIF_FILES = ("POSCAR", "CONTCAR")
 #: 归档（关闭任务）时静默拉回本地的文件：普通任务取"最新计算目录"下的这些文件
 #: （2026-09-22 用户口径：CONTCAR、INCAR、KPOINTS、POSCAR、OUTCAR、OSZICAR；
@@ -247,10 +248,16 @@ def _download_mirror_file(
     """下载一个文件覆盖到本地镜像目录（返回是否成功；失败不抛错）。"""
     target = snapshot_dir(task) / name
     target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
     try:
-        return bool(ssh.download_file(server, remote_path, str(target)))
+        if not ssh.download_file(server, remote_path, str(tmp)) or not tmp.is_file() or tmp.stat().st_size == 0:
+            return False
+        tmp.replace(target)
+        return True
     except Exception:  # noqa: BLE001 - 单文件失败不影响其它文件
         return False
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _list_remote_dirs(server: str, remote_dir: str, pattern: str) -> List[str]:
@@ -311,12 +318,23 @@ def _download_text(server: str, remote_path: str) -> Optional[str]:
             pass
 
 
+def snapshot_file_meta(name: str, text: str) -> Dict[str, Any]:
+    meta: Dict[str, Any] = {"hash": _hash(text), "size": len(text)}
+    if name == "INCAR":
+        meta["params"] = parse_incar_text(text)
+    elif name == "KPOINTS":
+        meta["mesh"], meta["mesh_note"] = parse_kpoints_mesh(text)
+    elif name in CIF_FILES:
+        meta.update(poscar_meta(text))
+    return meta
+
+
 def build_snapshot(
     server: str, task: Dict[str, Any], *, kind: str = "manual", source_dir: Optional[str] = None
 ) -> Dict[str, Any]:
     """从远端最新目录取回输入文件，**覆盖**本地镜像并返回 input_state（不落库）。
 
-    成本：1 次 exec（定位目录）+ 4 次 SFTP 小文件下载（INCAR/KPOINTS/POSCAR/CONTCAR）。
+    成本：1 次 exec（定位目录）+ 5 次 SFTP 下载（INCAR/KPOINTS/POSCAR/CONTCAR/POTCAR）。
     **有未生效草稿的文件跳过覆盖**（保留本地副本，草稿留到下次续算生效），
     这些文件的元数据仍按远端记录并标记 `protected: true`，供界面显示"本次计算值"。
     """
@@ -340,21 +358,13 @@ def build_snapshot(
     protected = pending_files(task)
     files: Dict[str, Any] = {}
     for name, text in texts.items():
-        meta: Dict[str, Any] = {"hash": _hash(text), "size": len(text)}
+        meta = snapshot_file_meta(name, text)
         if name in protected:
             # 有未生效草稿：不覆盖本地副本；元数据仍按远端记录（界面显示"本次计算值"）
             meta["protected"] = True
             meta["remote_hash"] = meta["hash"]
         else:
             _write_snapshot_file(task, name, text)
-        if name == "INCAR":
-            meta["params"] = parse_incar_text(text)
-        elif name == "KPOINTS":
-            mesh, note = parse_kpoints_mesh(text)
-            meta["mesh"] = mesh
-            meta["mesh_note"] = note
-        else:
-            meta.update(poscar_meta(text))
         files[name] = meta
     for name in CIF_FILES:
         if name in texts and name not in protected:

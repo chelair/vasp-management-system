@@ -301,7 +301,7 @@ NEB巡检结果补充：`force_thresholds`来自实际输出目录INCAR负EDIFFG
 | `GET /reports/project/{report_id}/ai` | — | **AI 消费视图**：键名 snake_case、状态字段带族名（`task_status`/`check_status`/`output_state`/`queue_state`）、能量 eV·力 eV/Å、时间本地带 `+08:00`、`low_precision` 归并为 `task_status=completed`+`precision_ok=false`（2026-10-12 新增） | 大模型直读，无需自己猜枚举/单位/时区 |
 | `GET /deps` | — | 依赖自检 | 运维 |
 
-项目文件提取只读本地，不连接SSH或补下载。ZIP顶层为`计算文件/`、`结果文件/`和`结构文件/`，沿用项目内任务相对路径。计算文件按VASP文件名筛选（包含输入、输出及`result`），移除`files/`与`neb_images/`包装层，保留自由能`frac/`、NEB端点/映像编号、差分分块`diffcharge_files/<编号>/`；同名文件优先本地files镜像，NEB原始结构优先neb_images镜像。续算通过原task_paths归并到同一任务族，不提供历次conN快照；缺本地任务目录跳过并提示，无文件返回400。结果保留bader、pdos、workfunction的处理数据/必要结构，Bader与功函数meta中的科学字段整理为summary.json；结构图片与CIF放images，差分密度放diffcharge、差分图片合入images。结构文件额外汇总本地已有`.cif`（扩展名大小写兼容），从任务文件、结构预览、NEB映像、Bader和差分分块中收集，去掉files/reports/structure/images/neb_images包装层，保留任务、映像编号、Bader与分块目录；同一导出路径去重，预览缓存中的同名CIF覆盖文件区副本。不转换POSCAR、不补下载，只有CIF的项目也可导出，原结果所需CIF仍保留。不包含脚本、旧文件副本、巡检摘要、内部运行状态、隐藏文件或空目录；符号链接跳过，越过当前项目的任务路径拒绝。文件在压缩时变化则返回400并删除未完成ZIP。预览与下载均no-store，预览不是远端完整性或历史版本证明。
+项目文件提取只读本地，不连接SSH或补下载。ZIP顶层为`计算文件/`、`结果文件/`和`结构文件/`，沿用项目内任务相对路径。计算文件按VASP文件名筛选（包含输入、输出及`result`），移除`files/`与`neb_images/`包装层，保留自由能`frac/`、NEB端点/映像编号、差分分块`diffcharge_files/<编号>/`；同名文件优先本地files镜像，NEB原始结构优先files/<映像号>/镜像，缺少该布局时兼容旧neb_images镜像。续算通过原task_paths归并到同一任务族，不提供历次conN快照；缺本地任务目录跳过并提示，无文件返回400。结果保留bader、pdos、workfunction的处理数据/必要结构，Bader与功函数meta中的科学字段整理为summary.json；结构图片与CIF放images，差分密度放diffcharge、差分图片合入images。结构文件额外汇总本地已有`.cif`（扩展名大小写兼容），从任务文件、结构预览、NEB映像、Bader和差分分块中收集，去掉files/reports/structure/images/neb_images包装层，保留任务、映像编号、Bader与分块目录；同一导出路径去重，预览缓存中的同名CIF覆盖文件区副本。不转换POSCAR、不补下载，只有CIF的项目也可导出，原结果所需CIF仍保留。不包含脚本、旧文件副本、巡检摘要、内部运行状态、隐藏文件或空目录；符号链接跳过，越过当前项目的任务路径拒绝。文件在压缩时变化则返回400并删除未完成ZIP。预览与下载均no-store，预览不是远端完整性或历史版本证明。
 
 源文件检查结果版本`source-check.2`，finding包含`rule_id/family/level(PASS|WARN|FAIL)/title/message/parameter/directories[]/evidence[]`；证据含目录、阶段、值、逐目录原因message、源文件路径和SHA256。同规则/标题/参数/等级合并展示，summary按合并后的各等级检查项计数，并含目录/可读INCAR数量。复用交付文件和原有有界读取器，不连接远端、不改计算/项目文件，不阻断导出或作业；GET/POST均no-store并沿用原token scope。核心与可比性标签跨阶段比较，SIGMA在非频率目录间比较、频率独立要求0.05；IBRION/NSW等只按阶段检查；MAGMOM按N/非共线3N，U/J/L按元素种类数与元素身份映射，NEB按各原子三个T/F方向。缺失/未核实不默认当作一致。完整规则、来源限制、声明优先级和扩展方式见[源文件检查](docs/source-checks.md)。
 
@@ -321,6 +321,8 @@ OPT/NEB运行期间按25个离子步同步结构，目录变化或同目录步�
 
 > 原始归档：`data/checks/check_results_*.json`（每批一份，按任务裁剪，每个任务最多保留最近5个计算目录各自的一条最新观测，同目录更新覆盖）+ `data/checks/runs.json`（最近50轮执行摘要）。后台启动及每次巡检归档后自动整理；混合批次仅移除超额任务条目，空文件删除。`latest_results.json` 为最新合并结果视图，`daily_summary.json` 仅保留按日去重统计集合，避免清理历史改变总览/报告或丢失沿用的力信息；均非额外原始巡检历史。任务历史查询按实际checked_at倒序，最多5个不同目录，不再限制只扫描最新1200份文件。需要逐字段（`force_converged`、`precision.issues`、`markers`）时可直接读文件，或走 `GET /inspections/{task_id}`。
 
+巡检文件回传（2026-12-04）：普通优化和频率任务同步INCAR/KPOINTS/POTCAR/POSCAR及实际存在的CONTCAR；NEB共享INCAR/KPOINTS/POTCAR放files/，映像分别建files/00…NN/保存POSCAR和CONTCAR。NEB与频率在首次巡检取输入，之后沿用25步档、目录变化/步数回退及结束补同步；结束时普通任务回传OUTCAR/OSZICAR/result，NEB各映像回传已有OUTCAR/OSZICAR及共享result，运行中不反复传完整日志。文件取本次选定计算目录；普通结构仍保留原主目录回退说明，共享参数不跨目录拼接。原文件与CIF分开保存，只有端点可用POSCAR生成展示CIF；中间映像缺CONTCAR不冒充优化结果。频率未生成CONTCAR时保留实际POSCAR，不造替代文件。下载经临时文件原子替换，失败保留原副本并下轮重试；旧结构完成标记会补做一次新范围同步。同步同时更新实际参数元数据，保留本地待生效草稿和变更记录。源文件检查与导出优先标准映像目录，兼容旧neb_images布局。
+
 ### 3.3 集群 / 总览
 
 | 接口 | 参数 | 说明 |
@@ -332,6 +334,8 @@ OPT/NEB运行期间按25个离子步同步结构，目录变化或同目录步�
 总览“集群健康与资源”的队列列表按所选服务器`node_groups`配置筛选、去重并保持配置顺序，与作业管理使用同一队列范围；`queueTotals`仅汇总这些队列的已获取状态，不再选全校排队最多的前6个队列。配置缺失或未采到对应队列时不混入其他队列。
 
 ### 3.4 任务文件 / 输入状态
+
+输入快照同步（创建、提交后、人工同步）现包含POTCAR；面板仍只返回原四类可编辑输入与结构，不将POTCAR正文加入输入面板。
 
 POSCAR“从其他任务复制”每次通过既有文件读取接口取来源任务本地`files/POSCAR`原文，再用既有PUT写入目标本地文件；不依赖来源是否打开过，不回退演示结构、不自动改用CONTCAR或访问远端。读取/解析失败不发起写入；仅保存成功后更新页面结构/路径并提示成功，保存失败保留当前展示与选择。导入本地POSCAR/CIF沿用同一保存结果；不顺带生成/覆盖KPOINTS。
 
@@ -631,7 +635,7 @@ body: {
 | 分类 | 接口 | 备注 |
 | --- | --- | --- |
 | 作业 | `POST /jobs/tasks/{id}/stop` | 任务族锁内按已登记job_id执行一次bkill，成功回执直接清理job_id、旧停止标记和资源预留，更新本地状态；不追加LSF查询、不要求核对停止状态，兼容返回`stop_pending=false`。识别being terminated、has finished/already finished及明确无匹配回执；无job_id返回`no_job=true`且不发远端命令。保留已有科学状态；SSH/bkill或落库失败明确报错。重新提交仅查询实际目标目录当前活跃作业，不先对账历史记录；**高风险** |
-| 作业 | `POST /jobs/tasks/{id}/archive` · `/unarchive` | 归档/重开（自由能主任务连带 frac） |
+| 作业 | `POST /jobs/tasks/{id}/archive` · `/unarchive` | 归档/重开（自由能主任务连带 frac）；连带归档时主任务与频率子任务分别安排原文件回传 |
 | 作业 | `POST /jobs/tasks/{id}/build-ele-inputs` | ele 输入（`{source_type:"opt"/"external", source_task_id?, ...}`） |
 | 作业 | `POST /jobs/tasks/{id}/create-diff-charge` | **差分电荷分块计算**（ele 附属，v0.9.44）：`{blocks:[{label,atoms}], incar_params?}` → 见 §4.2 ④b |
 | 作业 | `POST /jobs/tasks/{id}/selective-dynamics` | 固定原子生成新 POSCAR（`{manual/indices/elements/z_range/..., sync_remote?}`） |

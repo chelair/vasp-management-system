@@ -123,11 +123,11 @@ def collect(project: dict) -> tuple[list[ExportFile], list[str]]:
             continue
         target = base.relative_to(root).as_posix()
         structures(base, target)
-        # files/ wins over legacy flat copies; the NEB structure mirror wins over old copies.
+        # The standard files/<image>/ mirror wins over legacy NEB layouts.
         raw(base, target)
         raw(base / "files", target)
         if task.get("task_type") == "neb":
-            for source in (base, base / "files", base / "files" / "neb_images"):
+            for source in (base, base / "files" / "neb_images", base / "files"):
                 if not safe(source) or not source.is_dir():
                     continue
                 for image in sorted(source.iterdir()):

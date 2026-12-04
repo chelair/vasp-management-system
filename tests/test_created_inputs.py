@@ -62,6 +62,7 @@ class CreatedInputsTests(unittest.TestCase):
         (path/'INCAR').write_text('\n'.join(f'{k} = {v}' for k,v in params.items())+'\n')
         (path/'KPOINTS').write_text('mesh\n0\nGamma\n2 3 1\n0 0 0\n')
         (path/'POSCAR').write_text(POSCAR)
+        (path/'POTCAR').write_text('TITEL = PAW_PBE H 2000\n')
 
     def create_neb(self,*args,**kwargs):
         self.inputs(self.remote/'neb',{'IBRION':3,'IMAGES':5,'IOPT':7,'POTIM':0})
@@ -96,6 +97,15 @@ class CreatedInputsTests(unittest.TestCase):
         self.assertEqual(self.resolve('initial')[1]['status'],'completed')
         self.assertEqual(self.resolve('frac')[1]['status'],'unconverged')
 
+    def test_free_energy_archive_schedules_both_main_and_frequency_files(self):
+        with storage.db_transaction() as db:
+            db['projects'][0]['tasks'][0].update(status='completed', group={'group_type':'free_energy'})
+            db['projects'][0]['tasks'][3].update(status='completed')
+        with patch.object(jobs, '_schedule_archive_outputs') as schedule:
+            jobs.archive_task('initial')
+        self.assertEqual(schedule.call_args_list, [unittest.mock.call('P', 'initial'), unittest.mock.call('P', 'frac')])
+        self.assertEqual(self.resolve('frac')[1]['status'], 'archived')
+
     def test_neb_mirrors_created_directory_and_keeps_new_draft(self):
         p,t = self.resolve('neb')
         def create(*args,**kwargs):
@@ -109,6 +119,8 @@ class CreatedInputsTests(unittest.TestCase):
         current=self.resolve('neb')[1]
         state=current['input_state']
         self.assertTrue(result['input_synced'])
+        self.assertEqual(input_state.read_snapshot_text({**current, 'project_name':'P'}, 'POTCAR'), 'TITEL = PAW_PBE H 2000\n')
+        self.assertNotIn('n_atoms', state['files']['POTCAR'])
         self.assertEqual(state['files']['INCAR']['params']['IOPT'],'7')
         self.assertEqual(state['source']['remote_dir'],str(self.remote/'neb'))
         self.assertEqual(state['draft']['KPOINTS']['mesh'],[9,9,9])

@@ -22,11 +22,15 @@ _presence_entries = {}
 
 def scan_files(root, neb=False, metadata_only=False):
     root = Path(root)
-    images_root = root / 'neb_images' if (root / 'neb_images').is_dir() else root
-    if root.is_symlink() or images_root.is_symlink():
+    legacy = root / 'neb_images'
+    if root.is_symlink() or legacy.is_symlink():
         raise ValueError('文件目录不可为符号链接')
-    images = sorted((p for p in images_root.iterdir() if p.name.isdigit() and p.is_dir()),
-                    key=lambda p: int(p.name)) if neb and images_root.is_dir() else []
+    image_dirs = {}
+    if neb:
+        for folder in (legacy, root):
+            if folder.is_dir():
+                image_dirs.update({p.name: p for p in folder.iterdir() if p.name.isdigit() and p.is_dir()})
+    images = sorted(image_dirs.values(), key=lambda p: int(p.name))
     result = {'files': {}, 'directory': str(root), 'truncated': len(images) > MAX_IMAGES}
     for name in NAMES:
         paths = [(name, root / name)] if (root / name).exists() else [

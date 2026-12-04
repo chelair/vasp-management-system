@@ -27,7 +27,7 @@ MAGMOM展开`n*value`后，普通磁性为N个值，LNONCOLLINEAR/LSORBIT为3N�
 
 ## 来源、阶段与扩展
 
-复用实际导出的本地INCAR/POSCAR/POTCAR路径，普通任务files优先、平铺/差分分块兼容、conN合并到任务族。NEB主INCAR/POTCAR结合各映像POSCAR，根目录遗留POSCAR不冒充映像输入。读取通过原有NOFOLLOW目录遍历及完整文件哈希/稳定性检查，INCAR64KiB、POSCAR1MiB、POTCAR32MiB；POSCAR原子数上限20000，数组展开上限60000。异常读取标缺失/不可核实，不当作通过。结果返回源路径和SHA256，不返回POTCAR正文。
+复用实际导出的本地INCAR/POSCAR/POTCAR路径，普通任务files优先、平铺/差分分块兼容、conN合并到任务族。NEB主INCAR/POTCAR结合各映像POSCAR，优先读取files/00…NN/，旧neb_images目录兼容；根目录遗留POSCAR不冒充映像输入。读取通过原有NOFOLLOW目录遍历及完整文件哈希/稳定性检查，INCAR64KiB、POSCAR1MiB、POTCAR32MiB；POSCAR原子数上限20000，数组展开上限60000。异常读取标缺失/不可核实，不当作通过。结果返回源路径和SHA256，不返回POTCAR正文。
 
 阶段优先级：本次检查的`stages[项目内目录]`声明 → 项目元数据`source_check_stages[目录]` → 任务`source_check_stage`或`stage` → 目录名（opt/static/scf/ele/dos/pdos/frac/freq/frequency/neb/md等词段）→ task_type。UI调整仅用于当前窗口的后续重查，不持久化，不改INCAR或项目数据。无法确定时WARN。阶段声明影响阶段规则及SIGMA的比较范围；除频率SIGMA例外外，可比性标签仍跨阶段比较。
 

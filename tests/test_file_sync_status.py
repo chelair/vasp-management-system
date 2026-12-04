@@ -149,6 +149,18 @@ class FileStatusTests(unittest.TestCase):
         self.assertEqual(data['files'][2]['status'], 'synced')
         self.assertEqual(data['files'][2]['local_count'], 1)
 
+    def test_standard_image_directories_override_legacy_mirrors(self):
+        self.task['task_type'] = 'neb'
+        for root in (self.local, self.remote):
+            (root / '01').mkdir()
+            (root / '01/POSCAR').write_text('current input')
+        legacy = self.local / 'neb_images/01'
+        legacy.mkdir(parents=True)
+        (legacy / 'POSCAR').write_text('outdated input')
+        data = self.query()
+        self.assertEqual(data['files'][2]['status'], 'synced')
+        self.assertEqual(data['files'][2]['local_count'], 1)
+
     def test_large_files_are_explicitly_sampled_and_failures_not_missing(self):
         for root in (self.local, self.remote):
             (root / 'OUTCAR').write_bytes(b'x' * (status.FULL_LIMIT + 1))

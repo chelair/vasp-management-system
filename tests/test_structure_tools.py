@@ -369,6 +369,11 @@ class StructureToolTests(unittest.TestCase):
         value = self.call('get_structure_summary',{'structure':{'task_id':'t','image':'01'}})
         self.assertEqual(value['source']['image'],'01')
         self.assertEqual(value['atom_count'],2)
+        current = self.files / '01'
+        current.mkdir()
+        (current / 'CONTCAR').write_text(self.before)
+        value = self.call('get_structure_summary',{'structure':{'task_id':'t','image':'01'}})
+        self.assertEqual(value['source']['local_path'], str(current / 'CONTCAR'))
 
 
 if __name__=='__main__':unittest.main()

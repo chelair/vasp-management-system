@@ -1310,7 +1310,7 @@ def submit_task(task_id: str):
         return JSONResponse(status_code=500, content=fail(f"提交作业失败：{e}"))
 @router.post("/tasks/{task_id}/archive")
 def archive_task(task_id: str):
-    """关闭（归档）任务：只改状态，本地/远端文件都不动。
+    """关闭（归档）任务并安排本地原文件回传，不修改远端计算文件。
 
     - 前端在任务未正常结束（状态不是 completed）时会弹窗提醒，后端不做硬性拦截；
     - **自由能组的结构优化主任务**：连带归档其频率矫正（frac）子任务，
@@ -1399,6 +1399,9 @@ def archive_task(task_id: str):
         return JSONResponse(status_code=500, content=fail(f"关闭任务失败：{e}"))
     # 归档后静默拉回最新计算目录的 OUTCAR / OSZICAR 到本地镜像（失败不影响归档）
     _schedule_archive_outputs(str(project.get("name") or ""), task_id)
+    for sibling in siblings:
+        if sibling.get("kind") != "diff_charge":
+            _schedule_archive_outputs(str(project.get("name") or ""), sibling["task_id"])
     from operation_audit import record
     record(project,task,'task.archive',{'before':previous,'after':'archived','siblings':siblings})
     return ok(
@@ -1823,7 +1826,7 @@ def _schedule_input_sync(project_name: str, task_id: str, delay: float = 2.0) ->
 def _schedule_archive_outputs(
     project_name: str, task_id: str, delay: float = 1.5
 ) -> None:
-    """归档（关闭任务）后后台静默拉取最新 OUTCAR / OSZICAR 到本地镜像。
+    """归档后后台回传完整输入/输出到本地镜像。
 
     只影响本地文件：失败、远端缺文件、SSH 未连接都只记一条审计日志，不回传给用户。
     """
@@ -2044,7 +2047,7 @@ def read_task_input(task_id: str):
 
 @router.post("/tasks/{task_id}/input/sync")
 def sync_task_input(task_id: str, payload: dict = Body(default={})):
-    """同步远端最新计算目录的输入文件（1 次 exec + 4 次 SFTP 小文件下载）。"""
+    """同步远端最新计算目录的输入文件（含 POTCAR，共5项）。"""
     try:
         project, task = _resolve_task(task_id)
         kind = str((payload or {}).get("kind") or "manual")

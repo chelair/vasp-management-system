@@ -50,7 +50,7 @@ def _local(project,task,selection):
         raise ValueError('结构文件不能越过项目目录')
     if selection.get('image'):
         image = selection['image']
-        base = base / ('neb_images' if (base/'neb_images'/image).is_dir() else '') / image
+        base = base / image if (base / image).is_dir() else base / 'neb_images' / image
     try:
         with directory(base) as fd:
             file_fd = os.open(selection['file'],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)

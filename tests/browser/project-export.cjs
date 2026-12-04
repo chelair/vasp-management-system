@@ -21,6 +21,21 @@ const assert = require('node:assert/strict');
   const zip = Buffer.from('UEsDBBQAAAgAAMOug10cvBpOCgAAAAoAAAAZAAAA6K6h566X5paH5Lu2L29wdC9NL09VVENBUnJhdyBvdXRwdXRQSwECFAMUAAAIAADDroNdHLwaTgoAAAAKAAAAGQAAAAAAAAAAAAAAgAEAAAAA6K6h566X5paH5Lu2L29wdC9NL09VVENBUlBLBQYAAAAAAQABAEcAAABBAAAAAAA=', 'base64');
   const calls = [], downloads = [];
   let release, fail = false;
+  let sourceRelease, sourceFail = false;
+  const stagePosts = [];
+  const sourceResult = (declared = false) => {
+    const evidence = ['opt/A', 'static/B'].map((directory, index) => ({ directory, stage: index && !declared ? 'static' : 'opt', value: index ? '600' : '500', file: directory + '/files/INCAR', sha256: 'a'.repeat(64) }));
+    const item = (rule_id, family, level, title, message) => ({ rule_id, family, level, title, message, directories: ['opt/A', 'static/B'], evidence });
+    return { version: 'source-check.1', checked_at: '2026-12-04T12:00:00', project_name: '示例项目', status: 'FAIL',
+      summary: { PASS: 1, WARN: 1, FAIL: declared ? 1 : 2, directories: 2, readable_incar: 2 },
+      stages: [{ value: 'opt', label: '结构优化' }, { value: 'static', label: '静态' }],
+      directories: [{ directory: 'opt/A', stage: 'opt', stage_source: '目录命名' }, { directory: 'static/B', stage: declared ? 'opt' : 'static', stage_source: declared ? '本次声明' : '目录命名' }],
+      findings: [item('consistency.ENCUT', '核心精度', 'FAIL', 'ENCUT 跨目录不一致', '可比性标签跨阶段一致。'),
+        ...(!declared ? [item('stage.IBRION', '阶段匹配', 'FAIL', '静态阶段的 IBRION', '静态应为-1。')] : []),
+        item('magmom.drift', '自旋与磁性', 'WARN', 'MAGMOM 按对应原子比较', '按元素与原子序号对齐。'),
+        item('potcar.order', '跨文件', 'PASS', 'POSCAR / POTCAR 元素顺序', '顺序一致。')], warnings: [], rules: [],
+    };
+  };
   const server = http.createServer((req, res) => {
     if (!req.url.startsWith('/api/')) {
       res.setHeader('Content-Type', req.url === '/app.js' ? 'text/javascript' : req.url === '/app.css' ? 'text/css' : 'text/html; charset=utf-8');
@@ -41,6 +56,22 @@ const assert = require('node:assert/strict');
     if (req.url.endsWith('/layout')) return send({ version: 1, revision: 0, objects: [] });
     if (req.url.endsWith('/review')) return send({ source: 'source', revision: 'revision', modules: [], comments: [], elements: [], stale: false });
     if (req.url.includes('/reports/assistant/')) return send({ conversation: null, drafts: [] });
+    if (req.url === '/api/projects/p/source-check') {
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+          const payload = JSON.parse(body);
+          stagePosts.push(payload);
+          assert.deepEqual(payload, { stages: { 'static/B': 'opt' } });
+          if (sourceFail) return send({}, 500, '本地读取模拟失败');
+          send(sourceResult(true));
+        });
+        return;
+      }
+      sourceRelease = () => send(sourceResult());
+      return;
+    }
     if (req.url === '/api/projects/p/files/preview') {
       if (fail) return send({}, 403, '无权访问该项目');
       release = () => send({ project_name: '示例项目', file_count: paths.length, calculation_count: 5, result_count: 2, structure_count: 2, bytes: 2048, paths, warnings: [] });
@@ -86,6 +117,45 @@ const assert = require('node:assert/strict');
     assert.equal(calls.filter(([, url]) => url.endsWith('/files/preview')).length, 0);
     for (const name of ['科学性质', '专题报告']) assert.equal(await page.getByRole('button', { name, exact: true }).isEnabled(), true);
     await page.screenshot({ path: '/tmp/vasp-delivery-desktop.png' });
+    await page.getByRole('button', { name: '源文件检查', exact: true }).click();
+    const checkDialog = page.getByRole('dialog', { name: /源文件检查/ });
+    await checkDialog.locator('.ant-skeleton').waitFor();
+    for (let i = 0; !sourceRelease && i < 100; i++) await page.waitForTimeout(20);
+    assert.ok(sourceRelease); sourceRelease(); sourceRelease = null;
+    const finding = title => checkDialog.locator('.source-check-findings .ant-collapse-header').filter({ hasText: title });
+    await finding('ENCUT 跨目录不一致').click();
+    await checkDialog.getByText('600', { exact: true }).waitFor();
+    assert.match(await checkDialog.innerText(), /static\/B\/files\/INCAR/);
+    await checkDialog.getByRole('textbox', { name: '搜索检查结果' }).fill('MAGMOM');
+    await finding('MAGMOM 按对应原子比较').waitFor();
+    assert.equal(await finding('ENCUT 跨目录不一致').count(), 0);
+    await checkDialog.getByRole('textbox', { name: '搜索检查结果' }).fill('');
+    await checkDialog.getByRole('switch', { name: '只看需关注项' }).click();
+    await finding('POSCAR / POTCAR 元素顺序').waitFor();
+    await checkDialog.locator('.source-check-stages .ant-collapse-header').click();
+    const phase = checkDialog.getByRole('combobox', { name: '阶段声明 static/B' });
+    await phase.focus(); await phase.press('ArrowDown');
+    await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter({ hasText: '结构优化' }).click();
+    await checkDialog.getByText('阶段声明已调整，重新检查后结果才会更新。').waitFor();
+    await checkDialog.getByRole('button', { name: /重新检查/ }).click();
+    await checkDialog.getByText('本次声明', { exact: true }).waitFor();
+    await finding('ENCUT 跨目录不一致').waitFor();
+    assert.equal(await finding('静态阶段的 IBRION').count(), 0, 'stage override only removes the stage conflict');
+    assert.equal(stagePosts.length, 1);
+    sourceFail = true;
+    await checkDialog.getByRole('button', { name: /重新检查/ }).click();
+    await checkDialog.getByText('本地读取模拟失败', { exact: true }).waitFor();
+    sourceFail = false;
+    await checkDialog.getByRole('button', { name: /重新检查/ }).click();
+    await finding('ENCUT 跨目录不一致').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => { const rect = document.querySelector('.source-check-dialog').getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; });
+    await page.screenshot({ path: '/tmp/vasp-source-check-mobile.png' });
+    assert.equal(await checkDialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await checkDialog.getByRole('button', { name: /^关\s*闭$/ }).click();
+    await checkDialog.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert.equal(await page.evaluate(() => document.querySelector('.report-content') === window.__deliveryReportNode), true);
     await open();
     await dialog.getByText('正在整理文件清单…').waitFor();
     assert.equal(await dialog.getByRole('button', { name: /下载 ZIP/ }).isDisabled(), true);
@@ -155,13 +225,14 @@ const assert = require('node:assert/strict');
     await page.screenshot({ path: '/tmp/vasp-delivery-mobile.png' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
-    assert.ok(calls.every(([method]) => method === 'GET'));
-    console.log('PASS project delivery: real app navigation, shared project selection, folded tree/search/path preview, native ZIP bytes, pending/empty/error/retry/mobile, mounted report preservation and existing HTML/PDF export controls; all HTTP mocked.');
+    assert.ok(calls.every(([method, url]) => method === 'GET' || (method === 'POST' && url === '/api/projects/p/source-check')));
+    console.log('PASS source checks + project delivery: evidence/filter/stage override/retry/mobile, unchanged report DOM, file tree and native ZIP; HTTP mocked, only check-stage POSTs.');
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(-5000));
     throw error;
   } finally {
     release?.();
+    sourceRelease?.();
     await browser.close();
     await new Promise(resolve => server.close(resolve));
   }

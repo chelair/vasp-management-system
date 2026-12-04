@@ -90,3 +90,8 @@ class ProjectPatchIn(BaseModel):
         if not is_valid_date(value):
             raise ValueError(f"不是合法日期 '{value}'")
         return value
+
+
+class SourceCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stages: dict[str, Literal["opt", "static", "dos", "frequency", "neb", "md", "unknown"]] = Field(default_factory=dict)

@@ -1,0 +1,27 @@
+.source-check-dialog .ant-modal-body { max-height: 72vh; overflow: auto; padding: 6px 2px; }
+.source-check-intro { margin-bottom: 16px; color: var(--color-text-secondary); font-size: 13px; line-height: 1.8; }
+.source-check-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.source-check-summary > span { display: flex; flex-direction: column; gap: 5px; padding: 14px; background: var(--color-bg); border: 1px solid var(--color-border-soft); border-radius: var(--radius-md); font-size: 12px; }
+.source-check-summary strong { font-size: 25px; }
+.source-check-summary [data-level="FAIL"] strong { color: var(--color-danger); }
+.source-check-summary [data-level="WARN"] strong { color: var(--color-warning); }
+.source-check-summary [data-level="PASS"] strong { color: var(--color-success); }
+.source-check-time, .source-check-rule, .source-check-hash { color: var(--color-text-muted); font-size: 11px; }
+.source-check-stages { margin: 14px 0; }
+.source-check-stages p, .source-check-findings p { margin-bottom: 12px; line-height: 1.8; }
+.source-check-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+.source-check-filters .ant-input-affix-wrapper { flex: 1; min-width: 180px; }
+.source-check-filters .ant-select { min-width: 140px; }
+.source-check-filters label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.source-check-finding-title { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.source-check-finding-title strong { font-size: 13px; }
+.source-check-finding-title small { color: var(--color-text-secondary); }
+.source-check-dialog code { overflow-wrap: anywhere; white-space: normal; font-size: 12px; }
+.source-check-value { display: block; max-height: 140px; overflow: auto; }
+.source-check-hash { display: block; margin-top: 4px; }
+.source-check-pagination { display: flex; justify-content: flex-end; gap: 12px; align-items: center; margin-top: 16px; font-size: 12px; }
+@media (max-width: 720px) {
+  .source-check-dialog .ant-modal-body { max-height: 68vh; }
+  .source-check-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .source-check-filters .ant-input-affix-wrapper { flex-basis: 100%; }
+}

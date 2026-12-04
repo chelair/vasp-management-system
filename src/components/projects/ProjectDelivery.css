@@ -54,6 +54,7 @@
   .delivery-files__icon { flex-basis: 40px; height: 40px; font-size: 21px; }
   .delivery-files__description { flex-basis: calc(100% - 56px); }
   .delivery-files > .ant-btn { margin-left: 52px; }
+  .delivery-files > .report-actions { margin-left: 52px; }
   .delivery-report-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .project-export-dialog .ant-modal-body { padding-top: 4px; }
   .project-export-stats { gap: 8px 16px; padding: 12px; }

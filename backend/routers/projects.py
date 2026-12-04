@@ -15,7 +15,7 @@ from checks_store import task_check_summary
 from dates import now_iso
 from envelope import fail, ok
 from mappers import map_project
-from models import AddProjectPayload, ProjectPatchIn
+from models import AddProjectPayload, ProjectPatchIn, SourceCheckIn
 import permissions
 from paths import resolve_remote_path, to_local_rel, to_remote_rel
 from priority import compute_priority
@@ -76,6 +76,28 @@ def _find_project(db, project_id: str):
         (p for p in db.get("projects", []) if p.get("project_id") == project_id),
         None,
     )
+
+
+def _check_source_files(project_id: str, request: Request, stages: dict):
+    from source_checks import check_project
+    project = _find_project(load_db(), project_id)
+    if project is None:
+        return JSONResponse(status_code=404, content=fail("项目不存在"))
+    permissions.ensure_project_owner(project, getattr(request.state, "user", None))
+    try:
+        return JSONResponse(content=ok("源文件检查完成", check_project(project, stages)), headers={"Cache-Control": "no-store"})
+    except (ValueError, OSError) as exc:
+        return JSONResponse(status_code=400, content=fail(f"无法检查源文件：{exc}"))
+
+
+@router.get("/{project_id}/source-check")
+def check_source_files(project_id: str, request: Request):
+    return _check_source_files(project_id, request, {})
+
+
+@router.post("/{project_id}/source-check")
+def check_source_files_with_stages(project_id: str, payload: SourceCheckIn, request: Request):
+    return _check_source_files(project_id, request, payload.stages)
 
 
 @router.get("/{project_id}/files/preview")

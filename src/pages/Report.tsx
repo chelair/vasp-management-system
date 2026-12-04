@@ -41,6 +41,7 @@ import EnergyForceCharts, { type EnergyForcePoint } from '../components/common/E
 import { getToken } from '../api/client';
 import PageHeader from '../components/common/PageHeader';
 import ProjectExportDialog from '../components/projects/ProjectExportDialog';
+import SourceCheckDialog from '../components/projects/SourceCheckDialog';
 import '../components/projects/ProjectDelivery.css';
 import ReportNoteDialog from '../components/reports/ReportNoteDialog';
 import ReportCompositionEditor from '../components/reports/ReportCompositionEditor';
@@ -174,6 +175,7 @@ export default function Report() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [sourceCheckOpen, setSourceCheckOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   /** 报告注解（结果分析 / 论文参考）：key = type_* / task_id / path:<组>（2026-10-13） */
   const [notes, setNotes] = useState<Record<string, ReportNote>>({});
@@ -1026,9 +1028,13 @@ export default function Report() {
           <p>按任务目录整理原始计算文件、分析结果和 CIF 结构，预览后打包下载。</p>
           <div className="delivery-files__labels"><span>计算文件</span><span>结果文件</span><span>结构文件 · CIF</span></div>
         </div>
-        <Button icon={<FolderOpenOutlined />} disabled={!currentProject} onClick={() => setFilesOpen(true)}>预览与下载</Button>
+        <div className="report-actions">
+          <Button disabled={!currentProject} onClick={() => setSourceCheckOpen(true)}>源文件检查</Button>
+          <Button icon={<FolderOpenOutlined />} disabled={!currentProject} onClick={() => setFilesOpen(true)}>预览与下载</Button>
+        </div>
       </section>
       {filesOpen && currentProject && <ProjectExportDialog key={currentProject.id} project={currentProject} onClose={() => setFilesOpen(false)} />}
+      {sourceCheckOpen && currentProject && <SourceCheckDialog key={currentProject.id} project={currentProject} onClose={() => setSourceCheckOpen(false)} />}
 
       <div className="delivery-report-heading">
         <div><h2>科研报告</h2><p>查看、批注与编辑报告，整理后导出。</p></div>

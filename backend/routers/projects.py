@@ -5,7 +5,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
@@ -101,7 +101,7 @@ def check_source_files_with_stages(project_id: str, payload: SourceCheckIn, requ
 
 
 @router.get("/{project_id}/files/preview")
-def preview_project_files(project_id: str, request: Request):
+def preview_project_files(project_id: str, request: Request, report_id: str | None = Query(default=None, min_length=1, max_length=160)):
     from project_export import preview
 
     project = _find_project(load_db(), project_id)
@@ -109,13 +109,13 @@ def preview_project_files(project_id: str, request: Request):
         return JSONResponse(status_code=404, content=fail("项目不存在"))
     permissions.ensure_project_owner(project, getattr(request.state, "user", None))
     try:
-        return JSONResponse(content=ok("项目文件提取预览", preview(project)), headers={"Cache-Control": "no-store"})
+        return JSONResponse(content=ok("项目文件提取预览", preview(project, report_id)), headers={"Cache-Control": "no-store"})
     except (ValueError, OSError) as exc:
         return JSONResponse(status_code=400, content=fail(f"无法预览项目文件：{exc}"))
 
 
 @router.get("/{project_id}/files.zip")
-def download_project_files(project_id: str, request: Request):
+def download_project_files(project_id: str, request: Request, report_id: str | None = Query(default=None, min_length=1, max_length=160)):
     from project_export import build_archive
 
     project = _find_project(load_db(), project_id)
@@ -123,7 +123,7 @@ def download_project_files(project_id: str, request: Request):
         return JSONResponse(status_code=404, content=fail("项目不存在"))
     permissions.ensure_project_owner(project, getattr(request.state, "user", None))
     try:
-        archive = build_archive(project)
+        archive = build_archive(project, report_id)
     except (ValueError, OSError) as exc:
         return JSONResponse(status_code=400, content=fail(f"无法提取项目文件：{exc}"))
     return FileResponse(

@@ -441,6 +441,29 @@ def load_report(report_id: str) -> Tuple[Dict[str, Any], str, Optional[Path]]:
     return doc, markdown, directory
 
 
+
+def render_saved_html(report_id: str, *, sections=None, inline=True, auto_print=False,
+                      hidden=None, interactive=True):
+    """Shared export of the current saved report, edits, notes and offline assets."""
+    doc, _, _ = load_report(report_id)
+    try:
+        from report_builder import attach_report_notes
+        attach_report_notes(doc, report_id)
+    except Exception:
+        pass
+    from report_review import effective
+    doc = effective(doc)
+    edits = read_edits(report_id)
+    html = render_html(
+        doc, doc.get("markdown_sections") or [], sections=sections,
+        chart_loader=(lambda name: (doc.get('presentation_charts') or {}).get(name.split('/')[-1]) or read_chart(report_id, name)) if inline else None,
+        image_loader=(lambda rel: read_image_data_uri(report_id, rel)) if inline else None,
+        auto_print=auto_print, layout=edits.get("layout"),
+        hidden=hidden if hidden is not None else set(edits["hidden_elements"]) | {"section:" + key for key in edits["hidden_sections"]},
+        **interactive_kwargs(doc, interactive=interactive),
+    )
+    return doc, html
+
 def read_chart(report_id: str, relative_path: str) -> Optional[str]:
     """读取图表文件（仅允许 charts/ 下的 .svg，防目录穿越）。"""
     directory = report_dir(report_id)

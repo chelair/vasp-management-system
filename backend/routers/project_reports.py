@@ -14,9 +14,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from envelope import fail, ok
 import permissions
 from report_builder import build_report
-from report_export import render_html
 from report_layout import Layout
-from report_interactive import interactive_kwargs
 from report_schema import schema_manifest
 from report_store import (
     delete_report,
@@ -26,6 +24,7 @@ from report_store import (
     read_edits,
     read_image_data_uri,
     read_notes,
+    render_saved_html,
     report_dir,
     save_edits,
     save_report,
@@ -342,31 +341,12 @@ def project_report_html(
     """
     try:
         _ensure_report_access(report_id, request)
-        doc, _, _ = load_report(report_id)
-        # 导出前刷新注解：生成报告后新填写的「结果分析与论文参考」也要进 HTML
-        try:
-            from report_builder import attach_report_notes
-
-            attach_report_notes(doc, report_id)
-        except Exception:  # noqa: BLE001 - 注解失败不影响导出
-            pass
-        from report_review import effective
-        doc = effective(doc)
-        chosen = (
-            [s.strip() for s in sections.split(",") if s.strip()] if sections else None
-        )
-        html = render_html(
-            doc,
-            doc.get("markdown_sections") or [],
-            sections=chosen,
-            chart_loader=(lambda name: (doc.get('presentation_charts') or {}).get(name.split('/')[-1]) or read_chart(report_id, name)) if inline else None,
-            image_loader=(lambda rel: read_image_data_uri(report_id, rel)) if inline else None,
-            auto_print=print,
-            layout=read_edits(report_id).get("layout"),
-            hidden=(set(x.strip() for x in hide.split(",") if x.strip()) if hide is not None
-                    else set(read_edits(report_id)["hidden_elements"]) |
-                    {"section:" + key for key in read_edits(report_id)["hidden_sections"]}),
-            **interactive_kwargs(doc, interactive=interactive),
+        doc, html = render_saved_html(
+            report_id,
+            sections=[s.strip() for s in sections.split(",") if s.strip()] if sections else None,
+            inline=inline, auto_print=print,
+            hidden=set(x.strip() for x in hide.split(",") if x.strip()) if hide is not None else None,
+            interactive=interactive,
         )
         # 文件名：优先给人类可读的「项目名_项目报告_日期.html」，同时保留 ASCII 回退
         project_name = str(((doc.get("metadata") or {}).get("project_name")) or report_id)

@@ -27,11 +27,13 @@ if config.DATA_DIR != Path(os.environ["VASP_WEB_DATA_DIR"]):
 import auth
 import permissions
 import project_export as export
+import report_store as reports
 import storage
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from middleware.auth import install
 from routers.projects import router
+from routers.project_reports import router as report_router
 import uvicorn
 
 
@@ -45,6 +47,7 @@ class ProjectExportTests(unittest.TestCase):
         cls.bob_token, _ = auth.create_session(cls.bob)
         app = FastAPI()
         app.include_router(router, prefix="/api")
+        app.include_router(report_router, prefix="/api")
         install(app)
 
         @app.exception_handler(permissions.PermissionDenied)
@@ -85,6 +88,83 @@ class ProjectExportTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         return target
+
+    def saved_report(self, project=None):
+        project = project or self.project
+        rid = "rpt_" + project["project_id"]
+        document = {"schema_version":"1.2.0", "metadata":{"report_id":rid,
+                    "project_id":project['project_id'], "project_name":project['name'], "generated_at":"2026-12-04T12:00:00"},
+                    "markdown_sections":[{"key":"science", "title":"科学结果", "markdown":"已保存正文\n\n![曲线](charts/plot.svg)\n\n![结构](images/structure.png)"},
+                                         {"key":"risks", "title":"风险", "markdown":"隐藏章节的标记"}]}
+        reports.save_report(document, "已保存正文", {"plot.svg":'<svg xmlns="http://www.w3.org/2000/svg"><text>冻结曲线</text></svg>'})
+        directory = reports.report_dir(rid)
+        (directory / 'images/structure.png').write_bytes(b'isolated-image')
+        reports.save_edits(rid, ['risks'], [])
+        from report_layout import Layout, LayoutObject
+        reports.save_layout(rid, Layout(objects=[LayoutObject(id='delivery-note', report_id=rid, region='science',
+            kind='text', x=40, y=40, width=160, height=80, text='已保存排版批注')]).model_dump())
+        return rid
+
+    def test_selected_report_uses_saved_export_with_hidden_layout_and_offline_assets(self):
+        rid = self.saved_report()
+        before = {p: p.read_bytes() for p in reports.REPORTS_DIR.rglob('*') if p.is_file()}
+        self.assertEqual(export.preview(self.project)['file_count'], 0)
+        view = export.preview(self.project, rid)
+        name = f"结果文件/{self.name}_项目报告_2026-12-04.html"
+        self.assertEqual(view['paths'], [name])
+        self.assertEqual(view['result_count'], 1)
+        archive = export.build_archive(self.project, rid)
+        self.addCleanup(archive.unlink, missing_ok=True)
+        with zipfile.ZipFile(archive) as output:
+            html = output.read(name).decode()
+        self.assertIn('已保存正文', html)
+        self.assertIn('冻结曲线', html)
+        self.assertIn('data:image/png;base64,', html)
+        self.assertIn('已保存排版批注', html)
+        self.assertNotIn('隐藏章节的标记', html)
+        self.assertEqual(html, reports.render_saved_html(rid)[1])
+        self.assertEqual(before, {p: p.read_bytes() for p in reports.REPORTS_DIR.rglob('*') if p.is_file()})
+
+    def test_report_selection_is_project_scoped_and_missing_selection_fails(self):
+        foreign = {'project_id':'foreign-report-project', 'name':'ForeignProject'}
+        rid = self.saved_report(foreign)
+        with patch.object(reports, 'render_saved_html', side_effect=AssertionError('Must authorize report before render')):
+            for selected in (rid, 'missing-report', '../../other-report'):
+                with self.assertRaisesRegex(ValueError, '不属于当前项目'):
+                    export.preview(self.project, selected)
+        rid = self.saved_report()
+        path = reports.report_dir(rid) / 'report.json'
+        doc = json.loads(path.read_text())
+        doc['metadata']['project_id'] = 'foreign-report-project'
+        path.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError, '不匹配'):
+            export.build_archive(self.project, rid)
+
+    def test_authenticated_report_preview_zip_and_normal_html_export_share_current_render(self):
+        rid = self.saved_report()
+        storage.save_db({'projects':[self.project]}, backup=False)
+        prefix = self.base + f'/api/projects/{self.name}'
+        for token, status in ((None,401),(self.bob_token,403)):
+            headers = {'Authorization':'Bearer '+token} if token else {}
+            with patch.object(export, 'report_file', side_effect=AssertionError('Unauthorized report render')):
+                for route in ('/files/preview', '/files.zip'):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(prefix + route + '?report_id=' + rid, headers=headers))
+                    self.assertEqual(error.exception.code,status)
+                    error.exception.close()
+        headers = {'Cookie':'vasp_token='+self.token}
+        with urlopen(Request(prefix+'/files/preview?report_id='+rid, headers=headers)) as response:
+            preview = json.load(response)['data']
+        with urlopen(Request(prefix+'/files.zip?report_id='+rid, headers=headers)) as response:
+            with zipfile.ZipFile(io.BytesIO(response.read())) as output:
+                bundled = output.read(preview['paths'][0])
+        with urlopen(Request(self.base+'/api/reports/project/'+rid+'/export.html',headers=headers)) as response:
+            self.assertEqual(bundled,response.read())
+        for route in ('/files/preview', '/files.zip'):
+            with self.assertRaises(HTTPError) as error:
+                urlopen(Request(prefix+route+'?report_id=missing-report',headers=headers))
+            self.assertEqual(error.exception.code,400)
+            error.exception.close()
 
     def test_layout_preserves_calculations_and_analysis_without_internal_wrappers(self):
         self.task("opt/model1")

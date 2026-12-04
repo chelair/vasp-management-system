@@ -1033,7 +1033,7 @@ export default function Report() {
           <Button icon={<FolderOpenOutlined />} disabled={!currentProject} onClick={() => setFilesOpen(true)}>预览与下载</Button>
         </div>
       </section>
-      {filesOpen && currentProject && <ProjectExportDialog key={currentProject.id} project={currentProject} onClose={() => setFilesOpen(false)} />}
+      {filesOpen && currentProject && <ProjectExportDialog key={currentProject.id} project={currentProject} reports={reports} onClose={() => setFilesOpen(false)} />}
       {sourceCheckOpen && currentProject && <SourceCheckDialog key={currentProject.id} project={currentProject} onClose={() => setSourceCheckOpen(false)} />}
 
       <div className="delivery-report-heading">

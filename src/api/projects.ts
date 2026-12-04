@@ -145,10 +145,12 @@ export interface ProjectExportPreview {
   warnings: string[];
 }
 
-export function previewProjectFiles(projectId: string): Promise<ProjectExportPreview> {
-  return request(`/projects/${encodeURIComponent(projectId)}/files/preview`);
+export function previewProjectFiles(projectId: string, reportId?: string): Promise<ProjectExportPreview> {
+  const query = reportId ? `?${new URLSearchParams({ report_id: reportId })}` : '';
+  return request(`/projects/${encodeURIComponent(projectId)}/files/preview${query}`);
 }
 
-export function projectFilesDownloadUrl(projectId: string): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/files.zip`;
+export function projectFilesDownloadUrl(projectId: string, reportId?: string): string {
+  const query = reportId ? `?${new URLSearchParams({ report_id: reportId })}` : '';
+  return `/api/projects/${encodeURIComponent(projectId)}/files.zip${query}`;
 }

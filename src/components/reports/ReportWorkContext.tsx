@@ -13,6 +13,7 @@ interface WorkInput { action: Action; report_id?: string; comment_id?: string; k
 interface Draft { report_id: string; run_id: string; title: string; draft: ReportAIDraft }
 interface State { conversation: AIConversationDetail | null; drafts: Draft[] }
 interface WorkValue {
+  scope: string;
   busy: boolean; run: AIRun | undefined; runs: AIRun[]; drafts: Draft[]; error: string;
   open: () => void; start: (input: WorkInput, scope?: string, reveal?: boolean) => Promise<boolean>;
   discard: (reportId: string, key: string) => Promise<void>; refresh: () => Promise<void>; reconnect: () => void; stop: () => void;
@@ -124,7 +125,7 @@ export function ReportWorkProvider({ projectId, connectionId, onConnectionChange
   };
   const stop = () => { if (run && isActiveRun(run)) void stopAIRun(run.id).then(refresh).catch(e => setError(e.message)); };
   const reconnect = () => { void refresh().then(() => { setError(''); setSubscriptionVersion(v => v + 1); }).catch(e => setError(e.message)); };
-  return <Context.Provider value={{ busy: busy || posting, run, runs: state.conversation?.runs ?? [], error, drafts: state.drafts, open: () => { setOpened(true); void refresh().catch(e => setError(e.message)); }, start, discard, refresh, reconnect, stop }}>
+  return <Context.Provider value={{ scope, busy: busy || posting, run, runs: state.conversation?.runs ?? [], error, drafts: state.drafts, open: () => { setOpened(true); void refresh().catch(e => setError(e.message)); }, start, discard, refresh, reconnect, stop }}>
     {children}
     <Drawer rootClassName="report-work-drawer" title="报告活动" open={opened} width={680} onClose={() => setOpened(false)}>
       <div className="report-work-intro"><strong>项目对话与处理记录</strong><p>批注的进展也会显示在对应批注下。关闭窗口后，后台继续处理。</p></div>

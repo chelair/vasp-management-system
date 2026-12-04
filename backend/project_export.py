@@ -32,7 +32,27 @@ class ExportFile:
     content: bytes | None = None
 
 
-def collect(project: dict) -> tuple[list[ExportFile], list[str]]:
+def report_file(project: dict, report_id: str) -> ExportFile:
+    from report_store import list_reports, render_saved_html
+
+    def belongs(metadata):
+        return (str(metadata["project_id"]) == str(project.get("project_id")) if metadata.get("project_id")
+                else metadata.get("project_name") == project["name"])
+
+    entry = next((entry for entry in list_reports() if entry.get("report_id") == report_id and belongs(entry)), None)
+    if entry is None:
+        raise ValueError("所选项目报告不存在或不属于当前项目，请刷新后重新选择")
+    doc, html = render_saved_html(report_id)
+    metadata = doc.get("metadata") or {}
+    if not belongs(metadata):
+        raise ValueError("报告内容与当前项目不匹配")
+    date = str(metadata.get("generated_at") or "")[:10]
+    suffix = "_" + date if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date) else ""
+    content = html.encode("utf-8")
+    return ExportFile(f"结果文件/{project['name']}_项目报告{suffix}.html", len(content), content=content)
+
+
+def collect(project: dict, report_id: str | None = None) -> tuple[list[ExportFile], list[str]]:
     root = project_root(project)
     entries: dict[str, ExportFile] = {}
     warnings = set()
@@ -150,13 +170,16 @@ def collect(project: dict) -> tuple[list[ExportFile], list[str]]:
             for name in ("CHGCAR_diff", "CHGCAR_diff.vasp"):
                 add(diff / "chgfiles" / name, f"结果文件/{target}/diffcharge/{name}")
             results(diff / "images", f"{target}/images", IMAGE_SUFFIXES)
+    if report_id is not None:
+        report = report_file(project, report_id)
+        entries[report.name] = report
     if missing:
         warnings.add(f"{missing} 个任务目录尚无本地数据，已跳过。")
     return sorted(entries.values(), key=lambda entry: entry.name), sorted(warnings)
 
 
-def preview(project: dict) -> dict:
-    files, warnings = collect(project)
+def preview(project: dict, report_id: str | None = None) -> dict:
+    files, warnings = collect(project, report_id)
     return {
         "project_name": project["name"],
         "file_count": len(files),
@@ -169,8 +192,8 @@ def preview(project: dict) -> dict:
     }
 
 
-def build_archive(project: dict) -> Path:
-    files, _ = collect(project)
+def build_archive(project: dict, report_id: str | None = None) -> Path:
+    files, _ = collect(project, report_id)
     if not files:
         raise ValueError("此项目还没有可提取的本地计算、结果或 CIF 结构文件")
     fd, name = tempfile.mkstemp(prefix="vasp-export-", suffix=".zip")

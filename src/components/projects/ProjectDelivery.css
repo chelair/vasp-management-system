@@ -28,7 +28,11 @@
 .delivery-files__labels span { border: 1px solid var(--color-border-soft); border-radius: 5px; padding: 2px 8px; color: var(--color-text-secondary); font-size: 11px; }
 .delivery-report-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 
-.project-export-dialog .ant-modal-body { padding-top: 10px; }
+.project-export-dialog .ant-modal-body { padding-top: 10px; max-height: 72vh; overflow: auto; }
+.project-export-report { margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--color-border-soft); border-radius: var(--radius-md); background: var(--color-bg); }
+.project-export-report__actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.project-export-report p { margin-top: 10px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.7; }
+.project-export-report .ant-alert { margin-top: 10px; }
 .project-export-note { color: var(--color-text-secondary); font-size: 13px; line-height: 1.7; margin-bottom: 16px; }
 .project-export-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 16px; padding: 14px 16px; background: var(--color-bg); border-radius: var(--radius-md); }
 .project-export-stats strong { margin-left: 8px; font-size: 18px; font-weight: 600; color: var(--color-text); }

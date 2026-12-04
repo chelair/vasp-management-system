@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Input, Modal, Space, Spin, Tree } from 'antd';
+import { Alert, Button, Checkbox, Empty, Input, Modal, Space, Spin, Tree } from 'antd';
 import type { TreeDataNode } from 'antd';
 import { DownloadOutlined, SearchOutlined } from '@ant-design/icons';
 
 import { previewProjectFiles, projectFilesDownloadUrl } from '../../api/projects';
 import type { ProjectExportPreview } from '../../api/projects';
 import type { Project } from '../../types';
+import type { ProjectReportMeta } from '../../types';
+import { reportHtmlUrl } from '../../api/reports';
+import { useReportWork } from '../reports/ReportWorkContext';
+import ReportRunActivity from '../reports/ReportRunActivity';
 import './ProjectDelivery.css';
 
 interface ExportNode extends TreeDataNode {
@@ -15,13 +19,29 @@ interface ExportNode extends TreeDataNode {
   children: ExportNode[];
 }
 
-export default function ProjectExportDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+export default function ProjectExportDialog({ project, reports, onClose }: { project: Project; reports: ProjectReportMeta[]; onClose: () => void }) {
   const [preview, setPreview] = useState<ProjectExportPreview | null>(null);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [keyword, setKeyword] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [selectedPath, setSelectedPath] = useState('');
+  const [includeReport, setIncludeReport] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const work = useReportWork();
+  const report = reports.find(item => item.project_id === project.id);
+  const reportId = includeReport ? report?.report_id : undefined;
+  const reportVersion = includeReport ? report?.generated_at : undefined;
+  const reportBusy = starting || Boolean(work?.busy);
+  const downloadReady = Boolean(preview?.file_count && (!includeReport || reportId && !reportBusy));
+
+  const generateReport = async () => {
+    if (!work) return;
+    setIncludeReport(true);
+    setStarting(true);
+    try { await work.start({ action: 'generate' }, project.id, false); }
+    finally { setStarting(false); }
+  };
 
   useEffect(() => {
     let active = true;
@@ -29,12 +49,12 @@ export default function ProjectExportDialog({ project, onClose }: { project: Pro
     setError('');
     setKeyword('');
     setSelectedPath('');
-    previewProjectFiles(project.id).then(
+    previewProjectFiles(project.id, reportId).then(
       (value) => { if (active) setPreview(value); },
       (err: unknown) => { if (active) setError(err instanceof Error ? err.message : '文件预览失败'); },
     );
     return () => { active = false; };
-  }, [project.id, refresh]);
+  }, [project.id, refresh, reportId, reportVersion]);
 
   const tree = useMemo(() => {
     const nodes = new Map<string, ExportNode>();
@@ -75,14 +95,27 @@ export default function ProjectExportDialog({ project, onClose }: { project: Pro
           <Button onClick={onClose}>关闭</Button>
           <Button onClick={() => setRefresh((value) => value + 1)} disabled={!preview && !error}>刷新预览</Button>
           <Button
-            type="primary" icon={<DownloadOutlined />} disabled={!preview?.file_count}
-            href={preview?.file_count ? projectFilesDownloadUrl(project.id) : undefined}
+            type="primary" icon={<DownloadOutlined />} disabled={!downloadReady}
+            href={downloadReady ? projectFilesDownloadUrl(project.id, reportId) : undefined}
             target="_blank" rel="noopener noreferrer"
           >下载 ZIP</Button>
         </Space>
       )}
     >
       <p className="project-export-note">计算、结果与 CIF 结构文件分开整理。展开文件夹查看内容，目录与下载后的 ZIP 一致。</p>
+      <div className="project-export-report">
+        <div className="project-export-report__actions">
+          <Checkbox checked={includeReport} onChange={event => setIncludeReport(event.target.checked)}>包含项目报告（离线 HTML）</Checkbox>
+          <Space wrap>
+            {report && <Button size="small" href={reportHtmlUrl(report.report_id)} target="_blank" rel="noopener noreferrer">预览报告</Button>}
+            <Button size="small" loading={reportBusy} disabled={!work || reportBusy} onClick={() => void generateReport()}>{report ? '重新生成报告' : '生成报告'}</Button>
+          </Space>
+        </div>
+        <p>{report ? `已有报告 · ${report.generated_at.replace('T', ' ')}` : '尚无项目报告，可先生成。'} 勾选后报告放入“结果文件/”，保留已保存的编辑、隐藏设置与交互内容。</p>
+        {includeReport && !report && <Alert type="info" showIcon message="请先生成项目报告，完成后将自动加入提取预览。" />}
+        {work?.scope === project.id && work.run?.report_job?.action === 'generate' && <ReportRunActivity run={work.run} />}
+        {work?.scope === project.id && (work.error || work.run?.error) && <Alert type="error" showIcon message={work.error || work.run?.error} />}
+      </div>
       {!preview && !error && <div style={{ padding: 24, textAlign: 'center' }}><Spin tip="正在整理文件清单…"><div style={{ minHeight: 40 }} /></Spin></div>}
       {error && <Alert style={{ marginTop: 16 }} type="error" showIcon message={error} />}
       {preview && (

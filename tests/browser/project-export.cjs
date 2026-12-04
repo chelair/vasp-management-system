@@ -20,6 +20,10 @@ const assert = require('node:assert/strict');
     '结构文件/opt/M/CONTCAR.cif', '结构文件/neb/PATH/neb/01.cif'];
   const zip = Buffer.from('UEsDBBQAAAgAAMOug10cvBpOCgAAAAoAAAAZAAAA6K6h566X5paH5Lu2L29wdC9NL09VVENBUnJhdyBvdXRwdXRQSwECFAMUAAAIAADDroNdHLwaTgoAAAAKAAAAGQAAAAAAAAAAAAAAgAEAAAAA6K6h566X5paH5Lu2L29wdC9NL09VVENBUlBLBQYAAAAAAQABAEcAAABBAAAAAAA=', 'base64');
   const calls = [], downloads = [];
+  const reportZip = Buffer.from('UEsDBBQAAAgAAAKfhF0ZV2gvNQAAADUAAAA2AAAA57uT5p6c5paH5Lu2L+ekuuS+i+mhueebrl/pobnnm67miqXlkYpfMjAyNi0xMi0wMy5odG1sPCFkb2N0eXBlIGh0bWw+PGh0bWw+PGJvZHk+c2F2ZWQgcmVwb3J0PC9ib2R5PjwvaHRtbD5QSwECFAMUAAAIAAACn4RdGVdoLzUAAAA1AAAANgAAAAAAAAAAAAAAgAEAAAAA57uT5p6c5paH5Lu2L+ekuuS+i+mhueebrl/pobnnm67miqXlkYpfMjAyNi0xMi0wMy5odG1sUEsFBgAAAAABAAEAZAAAAIkAAAAAAA==', 'base64');
+  const reportMetas = [meta];
+  const emptyMeta = { ...meta, report_id: 'rpt_empty', project_id: 'empty', project_name: '空项目', generated_at: '2026-12-04T12:00:00' };
+  let generateFail = true, generationRun, finishGeneration;
   let release, fail = false;
   let sourceRelease, sourceFail = false;
   const stagePosts = [];
@@ -53,10 +57,35 @@ const assert = require('node:assert/strict');
     if (req.url === '/api/ssh/status') return send({ connected: false });
     if (req.url === '/api/deps') return send({ dependencies: [] });
     if (req.url === '/api/projects') return send({ projects: [project('p', '示例项目'), project('empty', '空项目'), { ...project('closed', '已关闭示例'), closed: true }] });
-    if (req.url === '/api/reports/project/list') return send({ reports: [meta] });
+    if (req.url === '/api/reports/project/list') return send({ reports: reportMetas });
+    if (req.url === '/api/reports/project/rpt_empty') return send({ meta: emptyMeta, schema_version: '1.2.0', structured: {}, notes: {}, note_blocks: {}, edits: { hidden_sections: [], hidden_elements: [] }, markdown_sections: sections, sections, dialogs: [] });
     if (req.url === '/api/reports/project/rpt_p') return send({ meta, schema_version: '1.2.0', structured: {}, notes: {}, note_blocks: {}, edits: { hidden_sections: [], hidden_elements: [] }, markdown_sections: sections, sections, dialogs: [] });
     if (req.url.endsWith('/layout')) return send({ version: 1, revision: 0, objects: [] });
     if (req.url.endsWith('/review')) return send({ source: 'source', revision: 'revision', modules: [], comments: [], elements: [], stale: false });
+    if (req.url === '/api/reports/assistant/empty') {
+      if (req.method === 'POST') {
+        let body = ''; req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+          assert.equal(JSON.parse(body).action, 'generate');
+          if (generateFail) return send({}, 500, '模拟生成失败');
+          generationRun = { id:'generate-empty', conversation_id:'report-empty', message_id:'message-empty', status:'running', tool_events:[], report_job:{action:'generate'}, report_activity:[{label:'正在生成项目报告',state:'running',at:'2026-12-04T12:00:00'}], usage:{} };
+          send(generationRun);
+        });
+        return;
+      }
+      return send({ conversation: generationRun ? {id:'report-empty', project_id:'empty', messages:[], runs:[generationRun]} : null, drafts:[] });
+    }
+    if (req.url === '/api/ai/chat/runs/generate-empty/events') {
+      res.writeHead(200, {'Content-Type':'text/event-stream'});
+      const message = {id:'message-empty',role:'assistant',content:'报告已生成',created_at:'2026-12-04T12:00:00'};
+      res.write('data: '+JSON.stringify({run:generationRun,message})+'\n\n');
+      finishGeneration = () => {
+        generationRun = {...generationRun,status:'completed'};
+        reportMetas.push(emptyMeta);
+        res.end('data: '+JSON.stringify({run:generationRun,message})+'\n\n');
+      };
+      return;
+    }
     if (req.url.includes('/reports/assistant/')) return send({ conversation: null, drafts: [] });
     if (req.url === '/api/projects/p/source-check') {
       if (req.method === 'POST') {
@@ -74,17 +103,20 @@ const assert = require('node:assert/strict');
       sourceRelease = () => send(sourceResult());
       return;
     }
-    if (req.url === '/api/projects/p/files/preview') {
+    if (req.url.startsWith('/api/projects/p/files/preview')) {
       if (fail) return send({}, 403, '无权访问该项目');
-      release = () => send({ project_name: '示例项目', file_count: paths.length, calculation_count: 5, result_count: 2, structure_count: 2, bytes: 2048, paths, warnings: [] });
+      const includeReport = new URL(req.url,'http://test').searchParams.has('report_id');
+      const selectedPaths = includeReport ? [...paths,'结果文件/示例项目_项目报告_2026-12-03.html'] : paths;
+      release = () => send({ project_name: '示例项目', file_count: selectedPaths.length, calculation_count: 5, result_count: includeReport ? 3 : 2, structure_count: 2, bytes: 2048, paths: selectedPaths, warnings: [] });
       return;
     }
+    if (req.url === '/api/projects/empty/files/preview?report_id=rpt_empty') return send({ file_count:1, calculation_count:0, result_count:1, structure_count:0, bytes:200, paths:['结果文件/空项目_项目报告_2026-12-04.html'], warnings:[] });
     if (req.url === '/api/projects/empty/files/preview') return send({ file_count: 0, calculation_count: 0, result_count: 0, structure_count: 0, bytes: 0, paths: [], warnings: ['1 个任务目录尚无本地数据，已跳过。'] });
-    if (req.url === '/api/projects/p/files.zip') {
+    if (req.url.startsWith('/api/projects/p/files.zip')) {
       downloads.push(req.headers.cookie);
       assert.match(req.headers.cookie || '', /vasp_token=browser-fixture/);
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="project.zip"' });
-      return res.end(zip);
+      return res.end(new URL(req.url,'http://test').searchParams.has('report_id') ? reportZip : zip);
     }
     return send({ items: [] });
   });
@@ -202,6 +234,17 @@ const assert = require('node:assert/strict');
     for await (const chunk of stream) chunks.push(chunk);
     assert.deepEqual(Buffer.concat(chunks), zip);
     assert.equal(downloads.length, 1);
+    await dialog.getByRole('checkbox', {name:'包含项目报告（离线 HTML）'}).check();
+    await waitRelease();
+    await dialog.getByRole('textbox', {name:'搜索交付文件'}).fill('.html');
+    await tree.getByTitle('结果文件/示例项目_项目报告_2026-12-03.html', {exact:true}).click();
+    assert.match(await downloadLink().getAttribute('href'), /report_id=rpt_p/);
+    const reportDownload = page.waitForEvent('download');
+    await downloadLink().click();
+    const bundledReport = await reportDownload;
+    const reportStream = await bundledReport.createReadStream(), reportChunks = [];
+    for await (const chunk of reportStream) reportChunks.push(chunk);
+    assert.deepEqual(Buffer.concat(reportChunks), reportZip);
     await dialog.getByRole('button', { name: /^关\s*闭$/ }).click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('.report-content').innerText(), reportBefore);
@@ -214,6 +257,18 @@ const assert = require('node:assert/strict');
     await open();
     await dialog.getByText('此项目还没有可提取的本地计算、结果或 CIF 结构文件。').waitFor();
     assert.equal(await dialog.getByRole('button', { name: /下载 ZIP/ }).isDisabled(), true);
+    await dialog.getByRole('button', {name:'生成报告',exact:true}).click();
+    await dialog.getByText('模拟生成失败',{exact:true}).waitFor();
+    assert.equal(await dialog.getByRole('checkbox', {name:'包含项目报告（离线 HTML）'}).isChecked(),true);
+    generateFail = false;
+    await dialog.getByRole('button', {name:'生成报告',exact:true}).click();
+    await dialog.getByText('正在生成项目报告',{exact:true}).waitFor();
+    assert.equal(await dialog.getByRole('button', {name:/下载 ZIP/}).isDisabled(),true);
+    for (let i=0; !finishGeneration && i<100; i++) await page.waitForTimeout(20);
+    assert.ok(finishGeneration); finishGeneration(); finishGeneration = null;
+    await tree.getByTitle('结果文件/空项目_项目报告_2026-12-04.html',{exact:true}).waitFor();
+    assert.match(await downloadLink().getAttribute('href'),/report_id=rpt_empty/);
+    assert.equal(await dialog.getByRole('button', {name:'重新生成报告',exact:true}).isEnabled(),true);
     await dialog.getByRole('button', { name: /^关\s*闭$/ }).click();
     await chooseProject('示例项目');
     fail = true;
@@ -237,14 +292,15 @@ const assert = require('node:assert/strict');
     await page.screenshot({ path: '/tmp/vasp-delivery-mobile.png' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
-    assert.ok(calls.every(([method, url]) => method === 'GET' || (method === 'POST' && url === '/api/projects/p/source-check')));
-    console.log('PASS source checks + project delivery: evidence/filter/stage override/retry/mobile, unchanged report DOM, file tree and native ZIP; HTTP mocked, only check-stage POSTs.');
+    assert.ok(calls.every(([method, url]) => method === 'GET' || (method === 'POST' && ['/api/projects/p/source-check','/api/reports/assistant/empty'].includes(url))));
+    console.log('PASS project delivery: report checkbox/ZIP, failed generation retry, background completion updates report-only preview, source checks and original report/file/mobile flow; HTTP mocked.');
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(-5000));
     throw error;
   } finally {
     release?.();
     sourceRelease?.();
+    finishGeneration?.();
     await browser.close();
     await new Promise(resolve => server.close(resolve));
   }

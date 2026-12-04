@@ -1393,24 +1393,6 @@ export default function Jobs() {
         }
       />
 
-      {jobActions.length > 0 && (
-        <Alert
-          className="job-action-queue"
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message={`作业操作队列 · ${jobActions.length} 项`}
-          description={
-            <Space direction="vertical" size={4} aria-live="polite">
-              {jobActions.map((item, index) => (
-                <span key={item.task.task_id}>
-                  {index + 1}. {item.task.model_name} · {item.kind === 'submit' ? '提交作业' : '停止作业'} · {item.running ? '执行中' : '等待中'}
-                </span>
-              ))}
-            </Space>
-          }
-        />
-      )}
       <div className="jobs-grid">
         <Card
           title="项目与子项"

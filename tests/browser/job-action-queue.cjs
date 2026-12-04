@@ -62,7 +62,13 @@ const assert = require('node:assert/strict');
   page.on('pageerror', err => errors.push(err.message));
   page.setDefaultTimeout(10000);
   const select = id => page.locator('.job-tree__task-name').getByText(id, { exact: true }).click();
-  const queue = page.locator('.job-action-queue');
+  const assertQueueHidden = async () => {
+    assert.equal(await page.locator('.job-action-queue').count(), 0);
+    assert.equal(await page.getByText(/作业操作队列/).count(), 0);
+  };
+  const waitFinished = () => page.waitForFunction(() =>
+    [...document.querySelectorAll('button')].some(button =>
+      button.textContent.includes('停止作业') && !button.classList.contains('ant-btn-loading')));
   const waitWrite = async count => {
     for (let i = 0; writes.length < count && i < 100; i++) await page.waitForTimeout(20);
     assert.equal(writes.length, count);
@@ -83,28 +89,26 @@ const assert = require('node:assert/strict');
     await select('D'); await stop();
     await select('E'); await submitTwice();
     assert.deepEqual(writes, ['A:submit'], 'other tasks queue without sending concurrent requests');
-    assert.match(await queue.innerText(), /5 项/);
-    assert.match(await queue.innerText(), /A · 提交作业 · 执行中/);
-    for (const id of ['B', 'C', 'D', 'E']) assert.match(await queue.innerText(), new RegExp(`${id} · .* · 等待中`));
+    await assertQueueHidden();
 
     releases.get('A')(); await waitWrite(2);
-    assert.match(await queue.innerText(), /B · 提交作业 · 执行中/);
     releases.get('B')(true); await waitWrite(3);
     await page.getByText('B：submit模拟失败', { exact: true }).waitFor();
     releases.get('C')(); await waitWrite(4);
     releases.get('D')(true); await waitWrite(5);
     await page.getByText('D：stop模拟失败', { exact: true }).waitFor();
-    releases.get('E')(); await queue.waitFor({ state: 'hidden' });
+    releases.get('E')(); await waitFinished();
+    await assertQueueHidden();
     assert.deepEqual(writes, ['A:submit', 'B:submit', 'C:stop', 'D:stop', 'E:submit']);
     assert.equal(maxInFlight, 1);
     assert.match(await page.locator('.job-overview').innerText(), /job-E/, 'completions must not switch the selected task');
 
     await select('B'); await submitTwice(); await waitWrite(6);
-    releases.get('B')(); await queue.waitFor({ state: 'hidden' });
+    releases.get('B')(); await waitFinished();
     await page.getByRole('button', { name: /停止作业/ }).waitFor();
     assert.equal(writes.filter(item => item === 'B:submit').length, 2, 'failed task can be retried once');
     assert.deepEqual(errors, []);
-    console.log('PASS mixed submit/stop FIFO, nonblocking selection/confirmation, duplicate clicks, both failure paths, retry and task isolation; all HTTP mocked.');
+    console.log('PASS hidden queue, mixed submit/stop FIFO, button waiting states, nonblocking selection/confirmation, duplicate clicks, both failure paths, retry and task isolation; all HTTP mocked.');
   } finally {
     for (const release of releases.values()) release(true);
     await browser.close();

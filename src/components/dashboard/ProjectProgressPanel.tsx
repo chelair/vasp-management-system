@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Button, Card, Popconfirm, Skeleton, Tooltip } from 'antd';
-import { DeleteOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
+import { CalendarOutlined, DeleteOutlined, DownOutlined, InboxOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import type { DashboardProjectProgress } from '../../types';
 import useEcharts, { DASHBOARD_PALETTE } from './useEcharts';
 
@@ -21,7 +21,7 @@ export default function ProjectProgressPanel({
   onReopen,
 }: Props) {
   const [showClosed, setShowClosed] = useState(false);
-  const activeProjects = projects.filter((p) => !p.closed);
+  const activeProjects = useMemo(() => projects.filter((p) => !p.closed), [projects]);
   const closedProjects = projects.filter((p) => p.closed);
   const option = useMemo(() => {
     const data = activeProjects.map((p, i) => {
@@ -34,14 +34,16 @@ export default function ProjectProgressPanel({
         label: {
           show: true,
           formatter: p.project_name,
-          position: 'top' as const,
+          position: (p.timeRatio ?? 0) < 0.15 ? 'right' as const : (p.timeRatio ?? 0) > 0.85 ? 'left' as const : 'top' as const,
+          width: 100,
+          overflow: 'truncate' as const,
           fontSize: 11,
           color: '#5A6A80',
         },
       };
     });
     return {
-      grid: { top: 26, right: 26, bottom: 34, left: 46 },
+      grid: { top: 30, right: 20, bottom: 46, left: 46 },
       tooltip: {
         formatter: (params: { data: { name: string; value: number[] } }) => {
           const [x, y, n] = params.data.value;
@@ -53,6 +55,8 @@ export default function ProjectProgressPanel({
         min: 0,
         max: 100,
         name: '时间进度 %',
+        nameLocation: 'middle',
+        nameGap: 26,
         nameTextStyle: { fontSize: 11, color: '#8A98AC' },
         axisLabel: { fontSize: 11, color: '#8A98AC' },
         splitLine: { lineStyle: { color: '#EEF2F8' } },
@@ -69,13 +73,14 @@ export default function ProjectProgressPanel({
       series: [
         {
           type: 'scatter',
+          labelLayout: { hideOverlap: true },
           symbolSize: (val: number[]) => Math.min(46, 18 + (val[2] ?? 0) * 0.5),
           data,
           markLine: {
             silent: true,
             symbol: 'none',
             lineStyle: { type: 'dashed', color: '#C4CEDC' },
-            label: { formatter: '预期进度', fontSize: 11, color: '#96A3B5' },
+            label: { show: false },
             data: [
               [{ coord: [0, 0] }, { coord: [100, 100] }],
             ],
@@ -88,191 +93,159 @@ export default function ProjectProgressPanel({
 
   const chartRef = useEcharts(option, [option]);
 
+  const renderProject = (p: DashboardProjectProgress) => {
+    const timePercent = Math.round((p.timeRatio ?? 0) * 100);
+    const behind = timePercent - p.progress;
+    const remaining = Math.max(0, p.visibleTasks - p.archived);
+
+    return (
+      <div key={p.project_id} className={`project-row${p.closed ? ' project-row--closed' : ''}`}>
+        <div className="project-row__head">
+          <span className="project-row__name" title={p.project_name}>{p.project_name}</span>
+          {p.closed && <span className="project-row__status">已关闭</span>}
+          {onDelete && (
+            <Popconfirm
+              title={`删除项目 ${p.project_name}？`}
+              description="本地目录将移入回收站，远端文件不受影响"
+              okText="删除"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => onDelete(p)}
+            >
+              <Button
+                className="project-row__delete"
+                size="small"
+                type="text"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={`删除项目 ${p.project_name}`}
+                title="删除项目"
+              />
+            </Popconfirm>
+          )}
+        </div>
+        {!p.closed && (
+          <div className="project-row__schedule">
+            <span><CalendarOutlined /> {p.deadline ? `截止 ${p.deadline}` : '未设置截止日期'}</span>
+            {p.daysLeft != null && (
+              <span className={p.overdue ? 'project-row__schedule--overdue' : ''}>
+                {p.overdue ? `已逾期 ${Math.abs(p.daysLeft)} 天` : p.daysLeft === 0 ? '今日截止' : `剩余 ${p.daysLeft} 天`}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="project-row__progress-label">
+          <span>任务完成度</span>
+          <span className="project-row__percent">{p.progress}<small>%</small></span>
+        </div>
+        <div
+          className="progress-track"
+          role="progressbar"
+          aria-label={`${p.project_name}任务完成度`}
+          aria-valuenow={p.progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className={`progress-fill${!p.closed && p.overdue ? ' progress-fill--danger' : ''}`}
+            style={{ width: `${Math.min(100, Math.max(0, p.progress))}%` }}
+          />
+        </div>
+        <div className="project-row__meta">
+          <span>完成 <strong>{p.completed}</strong> / {p.visibleTasks}</span>
+          {!p.closed && p.running > 0 && <span className="project-row__metric project-row__metric--running">运行 {p.running}</span>}
+          {!p.closed && p.queued > 0 && <span className="project-row__metric">排队 {p.queued}</span>}
+          {!p.closed && p.anomalies > 0 && <span className="project-row__metric project-row__metric--warn">异常 {p.anomalies}</span>}
+          {!p.closed && behind > 15 && !p.overdue && <span className="project-row__meta--warn">落后计划 {behind}%</span>}
+          {p.continuationTasks > 0 && (
+            <Tooltip title="续算目录（conN）为同一任务的分支，不计入完成度分母">
+              <span>另 {p.continuationTasks} 个续算目录</span>
+            </Tooltip>
+          )}
+        </div>
+        {((!p.closed && onClose) || (p.closed && onReopen)) && (
+          <div className="project-row__footer">
+            <div className="project-row__close-hint">
+              <span>已归档 {p.archived} / {p.visibleTasks} 个任务</span>
+              {!p.closed && <span className={p.closable ? 'project-row__ready' : ''}>
+                {p.closable ? '全部已归档，可以关闭项目' : `还需归档 ${remaining} 个任务后可关闭`}
+              </span>}
+            </div>
+            {p.closed ? (
+              <Popconfirm
+                title={`重新打开项目 ${p.project_name}？`}
+                description="任务状态不变，仅让项目重新出现在进行中列表"
+                okText="重新打开"
+                cancelText="取消"
+                onConfirm={() => onReopen?.(p)}
+              >
+                <Button size="small" icon={<ReloadOutlined />}>重新打开</Button>
+              </Popconfirm>
+            ) : p.closable ? (
+              <Popconfirm
+                title={`关闭项目 ${p.project_name}？`}
+                description="关闭后项目收起到「已关闭项目」，可随时重新打开，文件不受影响。"
+                okText="关闭项目"
+                cancelText="取消"
+                onConfirm={() => onClose?.(p)}
+              >
+                <Button size="small" className="project-row__close" icon={<InboxOutlined />}>关闭项目</Button>
+              </Popconfirm>
+            ) : (
+              <Tooltip title={`请先在作业管理中将剩余 ${remaining} 个任务关闭（归档），再关闭项目。`}>
+                <span className="project-row__disabled-action">
+                  <Button size="small" disabled icon={<InboxOutlined />}>关闭项目</Button>
+                </span>
+              </Tooltip>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <Card title="项目进度" className="dashboard-card">
+    <Card
+      title="项目进度"
+      className="dashboard-card project-progress-panel"
+      extra={<span className="project-progress-count">进行中 <strong>{activeProjects.length}</strong></span>}
+    >
       {loading && projects.length === 0 ? (
         <Skeleton active paragraph={{ rows: 4 }} />
       ) : (
         <>
           {activeProjects.length > 0 ? (
-            <div ref={chartRef} className="progress-quadrant" />
+            <>
+              <div className="project-progress-chart">
+                <div className="project-progress-chart__head">
+                  <span>进度分布</span>
+                  <span>虚线为预期进度</span>
+                </div>
+                <div ref={chartRef} className="progress-quadrant" />
+              </div>
+              <div className="project-progress-rows">{activeProjects.map(renderProject)}</div>
+            </>
           ) : (
-            <div className="dashboard-muted" style={{ padding: '12px 0' }}>
-              没有进行中的项目（已关闭项目见下方）
+            <div className="project-progress-empty">
+              <InboxOutlined />
+              <span>暂无进行中的项目</span>
+              {closedProjects.length > 0 && <small>历史项目可在下方展开查看</small>}
             </div>
           )}
-          <div className="project-progress-rows">
-            {activeProjects.map((p) => {
-              const timePercent = Math.round((p.timeRatio ?? 0) * 100);
-              const behind = timePercent - p.progress;
-              return (
-                <div key={p.project_id} className="project-row">
-                  <div className="project-row__head">
-                    <span className="project-row__name" title={p.project_name}>
-                      {p.project_name}
-                    </span>
-                    {p.overdue ? (
-                      <span className="dashboard-badge dashboard-badge--error">
-                        已逾期 {Math.abs(p.daysLeft ?? 0)} 天
-                      </span>
-                    ) : (
-                      <span className="dashboard-sub">剩余 {p.daysLeft} 天</span>
-                    )}
-                    {onDelete && (
-                      <Popconfirm
-                        title={`删除项目 ${p.project_name}？`}
-                        description="本地目录将移入回收站，远端文件不受影响"
-                        okText="删除"
-                        okButtonProps={{ danger: true }}
-                        cancelText="取消"
-                        onConfirm={() => onDelete(p)}
-                      >
-                        <Button
-                          size="small"
-                          type="text"
-                          danger
-                          icon={<DeleteOutlined />}
-                          aria-label={`删除项目 ${p.project_name}`}
-                        />
-                      </Popconfirm>
-                    )}
-                  </div>
-                  <div className="project-row__bar">
-                    <div className="progress-track">
-                      <div
-                        className={`progress-fill${p.overdue ? ' progress-fill--danger' : ''}`}
-                        style={{ width: `${Math.min(100, p.progress)}%` }}
-                      />
-                    </div>
-                    <span className="project-row__percent">{p.progress}%</span>
-                  </div>
-                  <div className="project-row__meta">
-                    <span>
-                      完成 {p.completed}/{p.visibleTasks}
-                    </span>
-                    {p.running > 0 && <span>运行 {p.running}</span>}
-                    {p.queued > 0 && <span>排队 {p.queued}</span>}
-                    {p.anomalies > 0 && (
-                      <span className="project-row__meta--warn">异常 {p.anomalies}</span>
-                    )}
-                    {behind > 15 && !p.overdue && (
-                      <span className="project-row__meta--warn">落后计划 {behind}%</span>
-                    )}
-                    {p.continuationTasks > 0 && (
-                      <Tooltip title="续算目录（conN）为同一任务的分支，不计入完成度分母">
-                        <span className="dashboard-sub">另 {p.continuationTasks} 个续算目录</span>
-                      </Tooltip>
-                    )}
-                    {/*
-                      v0.9.31：关闭项目入口**始终显示**（未满足条件时置灰 + 说明还差几个任务）。
-                      以前是 `p.closable &&` 才渲染，用户找不到按钮也不知道为什么（2026-09-27 反馈）。
-                    */}
-                    {onClose &&
-                      (p.closable ? (
-                        <Popconfirm
-                          title={`关闭项目 ${p.project_name}？`}
-                          description="项目下所有任务都已关闭；关闭后项目在列表中折叠显示，可随时重新打开（文件不受影响）"
-                          okText="关闭项目"
-                          cancelText="取消"
-                          onConfirm={() => onClose(p)}
-                        >
-                          <Button size="small" type="link" style={{ padding: 0, height: 'auto' }}>
-                            关闭项目
-                          </Button>
-                        </Popconfirm>
-                      ) : (
-                        <Tooltip
-                          title={`项目下还有 ${Math.max(
-                            0,
-                            p.visibleTasks - p.archived,
-                          )} 个任务没关闭（归档）：先把它们「关闭（归档）」，这里就能关闭项目了`}
-                        >
-                          <Button
-                            size="small"
-                            type="link"
-                            disabled
-                            style={{ padding: 0, height: 'auto' }}
-                          >
-                            关闭项目（还差 {Math.max(0, p.visibleTasks - p.archived)} 个任务）
-                          </Button>
-                        </Tooltip>
-                      ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
           {closedProjects.length > 0 && (
             <div className="project-closed-block">
               <button
                 type="button"
                 className="project-closed-toggle"
+                aria-expanded={showClosed}
                 onClick={() => setShowClosed((v) => !v)}
               >
+                <InboxOutlined />
+                <span>已关闭项目</span>
+                <span className="project-closed-toggle__count">{closedProjects.length}</span>
                 {showClosed ? <DownOutlined /> : <RightOutlined />}
-                已关闭项目（{closedProjects.length}）
               </button>
-              {showClosed && (
-                <div className="project-closed-list">
-                  {closedProjects.map((p) => (
-                    <div key={p.project_id} className="project-row project-row--closed">
-                      <div className="project-row__head">
-                        <span className="project-row__name" title={p.project_name}>
-                          {p.project_name}
-                        </span>
-                        <span className="dashboard-badge">已关闭</span>
-                        {onReopen && (
-                          <Popconfirm
-                            title={`重新打开项目 ${p.project_name}？`}
-                            description="任务状态不变，仅让项目重新出现在进行中列表"
-                            okText="重新打开"
-                            cancelText="取消"
-                            onConfirm={() => onReopen(p)}
-                          >
-                            <Button size="small" type="link" style={{ padding: 0, height: 'auto' }}>
-                              重新打开
-                            </Button>
-                          </Popconfirm>
-                        )}
-                        {onDelete && (
-                          <Popconfirm
-                            title={`删除项目 ${p.project_name}？`}
-                            description="本地目录将移入回收站，远端文件不受影响"
-                            okText="删除"
-                            okButtonProps={{ danger: true }}
-                            cancelText="取消"
-                            onConfirm={() => onDelete(p)}
-                          >
-                            <Button
-                              size="small"
-                              type="text"
-                              danger
-                              icon={<DeleteOutlined />}
-                              aria-label={`删除项目 ${p.project_name}`}
-                            />
-                          </Popconfirm>
-                        )}
-                      </div>
-                      <div className="project-row__bar">
-                        <div className="progress-track">
-                          <div className="progress-fill" style={{ width: '100%' }} />
-                        </div>
-                        <span className="project-row__percent">{p.progress}%</span>
-                      </div>
-                      <div className="project-row__meta">
-                        <span>
-                          完成 {p.completed}/{p.visibleTasks}
-                        </span>
-                        {p.continuationTasks > 0 && (
-                          <span className="dashboard-sub">
-                            另 {p.continuationTasks} 个续算目录
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {showClosed && <div className="project-closed-list">{closedProjects.map(renderProject)}</div>}
             </div>
           )}
         </>

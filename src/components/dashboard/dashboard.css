@@ -421,68 +421,257 @@
   height: 260px;
 }
 
-/* ---------- 项目进度（四象限气泡 + 列表） ---------- */
+/* ---------- 项目进度 ---------- */
 
 .progress-quadrant {
   width: 100%;
   height: 220px;
 }
 
+.project-progress-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.project-progress-count strong {
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-progress-chart {
+  margin-bottom: 16px;
+  padding: 12px 8px 0;
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.project-progress-chart__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.project-progress-chart__head > :last-child {
+  color: var(--color-text-muted);
+}
+
 .project-progress-rows {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: 8px;
 }
 
-.project-row {
+.project-progress-panel .project-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  min-width: 0;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
 }
 
 .project-row__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
 
 .project-row__name {
-  font-size: 13px;
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
 }
 
-.project-row__head .ant-btn {
-  margin-left: auto;
+.project-row__delete.ant-btn {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
 }
 
-.project-row__bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
-  align-items: center;
-  gap: 8px;
+.project-row__delete.ant-btn:hover {
+  color: var(--color-danger);
 }
 
-.project-row__percent {
-  font-size: 12px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-}
-
-.project-row__meta {
+.project-row__schedule {
   display: flex;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 12px;
   color: var(--color-text-muted);
 }
 
+.project-row__schedule--overdue {
+  color: #c8434b;
+}
+
+.project-row__progress-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.project-row__percent {
+  color: var(--color-primary-strong);
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-row__percent small {
+  margin-left: 2px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.project-progress-panel .progress-track {
+  flex: none;
+  height: 6px;
+}
+
+.project-progress-panel .progress-fill--danger {
+  background: var(--color-danger);
+}
+
+.project-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--color-text-secondary);
+}
+
+.project-row__meta strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.project-row__metric,
+.project-row__status {
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--color-bg);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.project-row__metric--running {
+  background: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}
+
+.project-row__metric--warn {
+  background: #fff3e2;
+}
+
+.project-row__metric--warn,
 .project-row__meta--warn {
   color: #b8761f;
+}
+
+.project-row__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-soft);
+}
+
+.project-row__close-hint {
+  display: flex;
+  flex: 1 1 160px;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.project-row__close-hint > :last-child:not(:first-child) {
+  color: var(--color-text-muted);
+}
+
+.project-row__close-hint > .project-row__ready:last-child {
+  color: #26876b;
+}
+
+.project-row__footer .ant-btn {
+  height: 30px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+
+.project-row__close.ant-btn {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}
+
+.project-progress-panel .project-row--closed {
+  background: var(--color-bg);
+}
+
+.project-row--closed .project-row__name,
+.project-row--closed .project-row__percent,
+.project-row__status {
+  color: var(--color-text-secondary);
+}
+
+.project-progress-panel .project-closed-toggle {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--color-bg);
+  text-align: left;
+}
+
+.project-closed-toggle__count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-progress-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 12px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.project-progress-empty > .anticon {
+  margin-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: 28px;
+}
+
+.project-progress-empty small {
+  color: var(--color-text-muted);
 }
 
 /* ---------- 响应式 ---------- */

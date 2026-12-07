@@ -78,6 +78,7 @@ import type {
 import { parsePoscar, buildKpoints, recommendKgrid } from '../utils/poscar';
 import { formatStructureLabel } from '../utils/project';
 import { useJobStructureRefresh } from '../hooks/useJobStructureRefresh';
+import { restoreJobsSelection, saveJobsSelection, selectionForTask } from '../utils/jobsSelection';
 
 const INPUT_FILES = ['INCAR', 'POSCAR', 'KPOINTS', 'POTCAR'];
 
@@ -206,6 +207,15 @@ export default function Jobs() {
   const [genTask, setGenTask] = useState<Task | null>(null);
   const [generating, setGenerating] = useState(false);
   const [activeTab, setActiveTab] = useState('overview');
+  useEffect(() => {
+    if (loading || !selectedProjectId) return;
+    saveJobsSelection({
+      projectId: selectedProjectId, taskId: selectedTaskId,
+      structureKey: selectedStructureKey, nebGroupKey: selectedNebGroupKey,
+      activeTab, nebActiveTab, eleActiveTab,
+    });
+  }, [loading, selectedProjectId, selectedTaskId, selectedStructureKey,
+    selectedNebGroupKey, activeTab, nebActiveTab, eleActiveTab]);
 
   /** 首次打开/刷新：扫描所有子项本地目录，构建文件清单并回填文件就绪状态 */
   const scanAllLocalDirs = useCallback(async (ps: Project[]) => {
@@ -295,46 +305,19 @@ export default function Jobs() {
               .flatMap((p) => p.tasks)
               .find((t) => t.model_name === queryTask || t.task_id === queryTask)
           : undefined;
-        if (initialTask) {
-          const owner = ps.find((p) => p.tasks.some((t) => t.task_id === initialTask.task_id));
-          setSelectedProjectId(owner?.id ?? ps[0]?.id ?? null);
-          const eleParent = initialTask.subtype === 'diff_charge'
-            ? owner?.tasks.find((t) => t.task_id === initialTask.parent_task_id && t.task_type === 'ele')
-            : undefined;
-          // 组内任务：和"在树里点该任务"一个效果 —— NEB 打开组页面、自由能打开结构页面，
-          // 否则左侧树定位不到（组内成员在树里不是一个独立节点，2026-10-13）
-          const gtype = initialTask.group?.group_type;
-          if (eleParent) {
-            setSelectedTaskId(eleParent.task_id);
-            setSelectedStructureKey(null);
-            setSelectedNebGroupKey(null);
-            setEleActiveTab(`block:${initialTask.task_id}`);
-          } else if (gtype === 'neb' && owner) {
-            setNebActiveTab(
-              initialTask.group?.group_role === 'final_opt'
-                ? 'fs'
-                : initialTask.group?.group_role === 'neb_images'
-                  ? 'neb'
-                  : 'is',
-            );
-            setSelectedTaskId(null);
-            setSelectedStructureKey(null);
-            setSelectedNebGroupKey(`g:${owner.id}:${initialTask.group?.group_id}`);
-          } else if (gtype === 'free_energy') {
-            const label = initialTask.group?.structure_label ?? initialTask.model_name;
-            setSelectedTaskId(null);
-            setSelectedNebGroupKey(null);
-            setSelectedStructureKey(`s:${initialTask.group?.group_id}:${label}`);
-          } else {
-            setSelectedTaskId(initialTask.task_id);
-            setEleActiveTab('main');
-          }
-        } else if (ps.length > 0) {
-          setSelectedProjectId(ps[0].id);
-          setSelectedTaskId(ps[0].tasks[0]?.task_id ?? null);
-        }
-        const queryTab = searchParams.get('tab');
-        if (queryTab) setActiveTab(queryTab);
+        const owner = initialTask
+          ? ps.find(p => p.tasks.some(t => t.task_id === initialTask.task_id))
+          : undefined;
+        const selection = initialTask
+          ? selectionForTask(owner, initialTask)
+          : restoreJobsSelection(ps);
+        setSelectedProjectId(selection.projectId);
+        setSelectedTaskId(selection.taskId);
+        setSelectedStructureKey(selection.structureKey);
+        setSelectedNebGroupKey(selection.nebGroupKey);
+        setNebActiveTab(selection.nebActiveTab);
+        setEleActiveTab(selection.eleActiveTab);
+        setActiveTab(searchParams.get('tab') || selection.activeTab);
         void scanAllLocalDirs(ps);
         void loadClusterSnapshot(false);
       })

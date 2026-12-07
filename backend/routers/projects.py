@@ -78,14 +78,14 @@ def _find_project(db, project_id: str):
     )
 
 
-def _check_source_files(project_id: str, request: Request, stages: dict):
+def _check_source_files(project_id: str, request: Request, stages: dict, exclude_directories: list[str] | None = None):
     from source_checks import check_project
     project = _find_project(load_db(), project_id)
     if project is None:
         return JSONResponse(status_code=404, content=fail("项目不存在"))
     permissions.ensure_project_owner(project, getattr(request.state, "user", None))
     try:
-        return JSONResponse(content=ok("源文件检查完成", check_project(project, stages)), headers={"Cache-Control": "no-store"})
+        return JSONResponse(content=ok("源文件检查完成", check_project(project, stages, exclude_directories)), headers={"Cache-Control": "no-store"})
     except (ValueError, OSError) as exc:
         return JSONResponse(status_code=400, content=fail(f"无法检查源文件：{exc}"))
 
@@ -97,11 +97,11 @@ def check_source_files(project_id: str, request: Request):
 
 @router.post("/{project_id}/source-check")
 def check_source_files_with_stages(project_id: str, payload: SourceCheckIn, request: Request):
-    return _check_source_files(project_id, request, payload.stages)
+    return _check_source_files(project_id, request, payload.stages, payload.exclude_directories)
 
 
 @router.get("/{project_id}/files/preview")
-def preview_project_files(project_id: str, request: Request, report_id: str | None = Query(default=None, min_length=1, max_length=160)):
+def preview_project_files(project_id: str, request: Request, report_id: str | None = Query(default=None, min_length=1, max_length=160), exclude_paths: list[str] = Query(default=[])):
     from project_export import preview
 
     project = _find_project(load_db(), project_id)
@@ -109,13 +109,13 @@ def preview_project_files(project_id: str, request: Request, report_id: str | No
         return JSONResponse(status_code=404, content=fail("项目不存在"))
     permissions.ensure_project_owner(project, getattr(request.state, "user", None))
     try:
-        return JSONResponse(content=ok("项目文件提取预览", preview(project, report_id)), headers={"Cache-Control": "no-store"})
+        return JSONResponse(content=ok("项目文件提取预览", preview(project, report_id, exclude_paths)), headers={"Cache-Control": "no-store"})
     except (ValueError, OSError) as exc:
         return JSONResponse(status_code=400, content=fail(f"无法预览项目文件：{exc}"))
 
 
 @router.get("/{project_id}/files.zip")
-def download_project_files(project_id: str, request: Request, report_id: str | None = Query(default=None, min_length=1, max_length=160)):
+def download_project_files(project_id: str, request: Request, report_id: str | None = Query(default=None, min_length=1, max_length=160), exclude_paths: list[str] = Query(default=[])):
     from project_export import build_archive
 
     project = _find_project(load_db(), project_id)
@@ -123,7 +123,7 @@ def download_project_files(project_id: str, request: Request, report_id: str | N
         return JSONResponse(status_code=404, content=fail("项目不存在"))
     permissions.ensure_project_owner(project, getattr(request.state, "user", None))
     try:
-        archive = build_archive(project, report_id)
+        archive = build_archive(project, report_id, exclude_paths)
     except (ValueError, OSError) as exc:
         return JSONResponse(status_code=400, content=fail(f"无法提取项目文件：{exc}"))
     return FileResponse(

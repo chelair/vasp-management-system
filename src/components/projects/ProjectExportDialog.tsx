@@ -11,6 +11,7 @@ import { reportHtmlUrl } from '../../api/reports';
 import { useReportWork } from '../reports/ReportWorkContext';
 import ReportRunActivity from '../reports/ReportRunActivity';
 import './ProjectDelivery.css';
+import PathExclusions from './PathExclusions';
 
 interface ExportNode extends TreeDataNode {
   key: string;
@@ -21,6 +22,8 @@ interface ExportNode extends TreeDataNode {
 
 export default function ProjectExportDialog({ project, reports, onClose }: { project: Project; reports: ProjectReportMeta[]; onClose: () => void }) {
   const [preview, setPreview] = useState<ProjectExportPreview | null>(null);
+  const [exclusions, setExclusions] = useState<string[]>([]);
+  const [availablePaths, setAvailablePaths] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [keyword, setKeyword] = useState('');
@@ -33,7 +36,7 @@ export default function ProjectExportDialog({ project, reports, onClose }: { pro
   const reportId = includeReport ? report?.report_id : undefined;
   const reportVersion = includeReport ? report?.generated_at : undefined;
   const reportBusy = starting || Boolean(work?.busy);
-  const downloadReady = Boolean(preview?.file_count && (!includeReport || reportId && !reportBusy));
+  const downloadReady = Boolean(preview?.file_count && JSON.stringify(preview.exclude_paths ?? []) === JSON.stringify(exclusions) && (!includeReport || reportId && !reportBusy));
 
   const generateReport = async () => {
     if (!work) return;
@@ -49,12 +52,12 @@ export default function ProjectExportDialog({ project, reports, onClose }: { pro
     setError('');
     setKeyword('');
     setSelectedPath('');
-    previewProjectFiles(project.id, reportId).then(
-      (value) => { if (active) setPreview(value); },
+    previewProjectFiles(project.id, reportId, exclusions).then(
+      (value) => { if (active) { setPreview(value); setAvailablePaths(value.available_paths ?? value.paths); } },
       (err: unknown) => { if (active) setError(err instanceof Error ? err.message : '文件预览失败'); },
     );
     return () => { active = false; };
-  }, [project.id, refresh, reportId, reportVersion]);
+  }, [project.id, refresh, reportId, reportVersion, exclusions]);
 
   const tree = useMemo(() => {
     const nodes = new Map<string, ExportNode>();
@@ -96,7 +99,7 @@ export default function ProjectExportDialog({ project, reports, onClose }: { pro
           <Button onClick={() => setRefresh((value) => value + 1)} disabled={!preview && !error}>刷新预览</Button>
           <Button
             type="primary" icon={<DownloadOutlined />} disabled={!downloadReady}
-            href={downloadReady ? projectFilesDownloadUrl(project.id, reportId) : undefined}
+            href={downloadReady ? projectFilesDownloadUrl(project.id, reportId, exclusions) : undefined}
             target="_blank" rel="noopener noreferrer"
           >下载 ZIP</Button>
         </Space>
@@ -116,6 +119,7 @@ export default function ProjectExportDialog({ project, reports, onClose }: { pro
         {work?.scope === project.id && work.run?.report_job?.action === 'generate' && <ReportRunActivity run={work.run} />}
         {work?.scope === project.id && (work.error || work.run?.error) && <Alert type="error" showIcon message={work.error || work.run?.error} />}
       </div>
+      <PathExclusions scope="export" paths={availablePaths} value={exclusions} onChange={setExclusions} />
       {!preview && !error && <div style={{ padding: 24, textAlign: 'center' }}><Spin tip="正在整理文件清单…"><div style={{ minHeight: 40 }} /></Spin></div>}
       {error && <Alert style={{ marginTop: 16 }} type="error" showIcon message={error} />}
       {preview && (
@@ -126,6 +130,7 @@ export default function ProjectExportDialog({ project, reports, onClose }: { pro
             <span>结构文件<strong>{preview.structure_count ?? 0}</strong></span>
             <span>共 {preview.file_count} 个文件 · 压缩前 {size}</span>
           </div>
+          {Boolean(preview.excluded_count) && <Alert className="project-export-warning" type="info" showIcon message={`已排除 ${preview.excluded_count} 个文件，预览与 ZIP 仅包含其余 ${preview.file_count} 个文件。`} />}
           {preview.warnings.map((warning) => <Alert key={warning} className="project-export-warning" type="warning" showIcon message={warning} />)}
           {preview.file_count ? (
             <div className="project-export-browser">
@@ -156,7 +161,7 @@ export default function ProjectExportDialog({ project, reports, onClose }: { pro
                 {selectedPath ? <>导出路径<code>{selectedPath}</code></> : '点击文件夹展开，选中文件可查看完整导出路径。'}
               </div>
             </div>
-          ) : <Alert type="warning" message="此项目还没有可提取的本地计算、结果或 CIF 结构文件。" />}
+          ) : <Alert type="warning" message={preview.excluded_count ? '排除后没有可打包的文件，请调整或清空排除项。' : '此项目还没有可提取的本地计算、结果或 CIF 结构文件。'} />}
         </>
       )}
       <p className="project-export-hint">提取本地最近镜像，可能缺少远端文件，不包含历次续算版本。下载时先压缩，完成后浏览器开始保存。</p>

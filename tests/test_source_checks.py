@@ -286,6 +286,51 @@ class SourceCheckTests(unittest.TestCase):
         with patch.object(checks, "PARAMETER_RULES", checks.PARAMETER_RULES + (checks.ParameterRule("NELECT", "横向可比性", "WARN"),)):
             self.assertEqual(self.findings("consistency.NELECT")[0]["level"], "WARN")
 
+    def test_exclusions_remove_comparisons_and_reads_but_keep_selection_catalog(self):
+        self.task("opt/A")
+        self.task("opt/AB", params={**BASE, "ENCUT": "600"})
+        self.task("free_energy/P/1/frac", "frac")
+        original_read = checks.read_file
+        reads = []
+        def tracked_read(fd, name):
+            reads.append(os.readlink(f"/proc/self/fd/{fd}"))
+            return original_read(fd, name)
+        with patch.object(checks, "read_file", side_effect=tracked_read):
+            result = checks.check_project(self.project, exclude_directories=["opt/A", "free_energy"])
+        self.assertEqual(result["summary"]["directories"], 1)
+        self.assertEqual(result["summary"]["excluded_directories"], 2)
+        self.assertEqual(result["status"], "WARN")
+        self.assertEqual(len(result["directories"]), 3)
+        self.assertTrue(all(path.endswith("opt/AB/files") for path in reads), reads)
+        encut = next(item for item in result["findings"] if item["rule_id"] == "consistency.ENCUT")
+        self.assertEqual(encut["level"], "PASS")
+        self.assertEqual(encut["directories"], ["opt/AB"])
+        self.assertTrue(any("不代表全项目通过" in warning for warning in result["warnings"]))
+        restored = checks.check_project(self.project)
+        self.assertEqual(restored["summary"]["directories"], 3)
+        self.assertEqual(restored["status"], "FAIL")
+
+    def test_excluding_frequency_child_keeps_parent_optimization(self):
+        self.task("free_energy/P/1")
+        self.task("free_energy/P/1/frac", "frac")
+        result = checks.check_project(self.project, exclude_directories=["free_energy/P/1/frac"])
+        self.assertEqual(result["summary"]["directories"], 1)
+        self.assertEqual(result["summary"]["excluded_directories"], 1)
+        self.assertEqual([row["directory"] for row in result["directories"] if not row["excluded"]], ["free_energy/P/1"])
+        self.assertTrue(all(item["level"] == "PASS" for item in result["findings"]))
+
+    def test_neb_exclusion_skips_entire_path_and_all_excluded_is_not_pass(self):
+        self.neb()
+        self.put("neb/P/neb/files/02/POSCAR", structure(flags=["T T T"] * 3))
+        result = checks.check_project(self.project, exclude_directories=["neb/P"])
+        self.assertEqual(result["status"], "WARN")
+        self.assertEqual(result["summary"]["directories"], 0)
+        self.assertEqual(result["summary"]["excluded_directories"], 1)
+        self.assertEqual(result["findings"], [])
+        for path in ("../opt", "/neb", "neb/./P", "neb/P/neb/00", "foreign/project"):
+            with self.assertRaises(ValueError):
+                checks.check_project(self.project, exclude_directories=[path])
+
     def test_authenticated_http_and_run_local_stage_metadata(self):
         self.task("static/A")
         storage.save_db({"projects": [self.project]}, backup=False)
@@ -307,6 +352,15 @@ class SourceCheckTests(unittest.TestCase):
             self.assertEqual(json.load(response)["data"]["status"], "FAIL")
         with urlopen(Request(url, headers=headers, data=json.dumps({"stages": {"static/A": "opt"}}).encode())) as response:
             self.assertEqual(json.load(response)["data"]["status"], "PASS")
+        with urlopen(Request(url, headers=headers, data=json.dumps({"exclude_directories": ["static"]}).encode())) as response:
+            result = json.load(response)["data"]
+            self.assertEqual(result["summary"]["directories"], 0)
+            self.assertEqual(result["exclude_directories"], ["static"])
+            self.assertEqual(result["status"], "WARN")
+        with self.assertRaises(HTTPError) as error:
+            urlopen(Request(url, headers=headers, data=json.dumps({"exclude_directories": ["../other"]}).encode()))
+        self.assertEqual(error.exception.code, 400)
+        error.exception.close()
         self.assertEqual(storage.DB_PATH.read_bytes(), original)
 
 

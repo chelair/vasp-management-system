@@ -142,15 +142,23 @@ export interface ProjectExportPreview {
   result_count: number;
   structure_count: number;
   paths: string[];
+  available_paths: string[];
+  exclude_paths: string[];
+  excluded_count: number;
   warnings: string[];
 }
 
-export function previewProjectFiles(projectId: string, reportId?: string): Promise<ProjectExportPreview> {
-  const query = reportId ? `?${new URLSearchParams({ report_id: reportId })}` : '';
-  return request(`/projects/${encodeURIComponent(projectId)}/files/preview${query}`);
+function exportQuery(reportId?: string, excludePaths: string[] = []): string {
+  const params = new URLSearchParams();
+  if (reportId) params.set('report_id', reportId);
+  excludePaths.forEach(path => params.append('exclude_paths', path));
+  return params.size ? `?${params}` : '';
 }
 
-export function projectFilesDownloadUrl(projectId: string, reportId?: string): string {
-  const query = reportId ? `?${new URLSearchParams({ report_id: reportId })}` : '';
-  return `/api/projects/${encodeURIComponent(projectId)}/files.zip${query}`;
+export function previewProjectFiles(projectId: string, reportId?: string, excludePaths: string[] = []): Promise<ProjectExportPreview> {
+  return request(`/projects/${encodeURIComponent(projectId)}/files/preview${exportQuery(reportId, excludePaths)}`);
+}
+
+export function projectFilesDownloadUrl(projectId: string, reportId?: string, excludePaths: string[] = []): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/files.zip${exportQuery(reportId, excludePaths)}`;
 }

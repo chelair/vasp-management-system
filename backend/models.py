@@ -95,3 +95,4 @@ class ProjectPatchIn(BaseModel):
 class SourceCheckIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stages: dict[str, Literal["opt", "static", "dos", "frequency", "neb", "md", "unknown"]] = Field(default_factory=dict)
+    exclude_directories: list[str] = Field(default_factory=list)

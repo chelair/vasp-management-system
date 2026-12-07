@@ -27,10 +27,10 @@ const assert = require('node:assert/strict');
   let release, fail = false;
   let sourceRelease, sourceFail = false;
   const stagePosts = [];
-  const sourceResult = (declared = false) => {
+  const sourceResult = (declared = false, exclusions = []) => {
     const evidence = ['opt/A', 'static/B'].map((directory, index) => ({ directory, stage: index && !declared ? 'static' : 'opt', value: index ? '600' : '500', file: directory + '/files/INCAR', sha256: 'a'.repeat(64) }));
     const item = (rule_id, family, level, title, message) => ({ rule_id, family, level, title, message, directories: ['opt/A', 'static/B'], evidence });
-    return { version: 'source-check.2', checked_at: '2026-12-04T12:00:00', project_name: '示例项目', status: 'FAIL',
+    const result = { version: 'source-check.3', checked_at: '2026-12-04T12:00:00', project_name: '示例项目', status: 'FAIL',
       summary: { PASS: 1, WARN: 2, FAIL: declared ? 1 : 2, directories: 2, readable_incar: 2 },
       stages: [{ value: 'opt', label: '结构优化' }, { value: 'static', label: '静态' }],
       directories: [{ directory: 'opt/A', stage: 'opt', stage_source: '目录命名' }, { directory: 'static/B', stage: declared ? 'opt' : 'static', stage_source: declared ? '本次声明' : '目录命名' }],
@@ -41,6 +41,17 @@ const assert = require('node:assert/strict');
           evidence: evidence.map((row, index) => ({ ...row, value: index ? 'POSCAR, POTCAR' : 'POTCAR', message: index ? 'POSCAR 与 POTCAR 缺失' : 'POTCAR 不可读取' })) },
         item('potcar.order', '跨文件', 'PASS', 'POSCAR / POTCAR 元素顺序', '顺序一致。')], warnings: [], rules: [],
     };
+    const excluded = path => exclusions.some(parent => path === parent || path.startsWith(parent + '/'));
+    result.exclude_directories = exclusions;
+    result.directories.forEach(row => row.excluded = excluded(row.directory));
+    result.summary.excluded_directories = result.directories.filter(row => row.excluded).length;
+    result.summary.directories -= result.summary.excluded_directories;
+    result.findings = result.findings.map(item => ({...item, directories:item.directories.filter(path => !excluded(path)), evidence:item.evidence.filter(row => !excluded(row.directory))})).filter(item => item.directories.length);
+    if (exclusions.length) {
+      result.warnings.push('本次已排除 1 个计算目录；结论仅适用于其余 1 个目录，不代表全项目通过。');
+      result.findings.find(item => item.rule_id === 'consistency.ENCUT').title = 'ENCUT 显式值一致';
+    }
+    return result;
   };
   const server = http.createServer((req, res) => {
     if (!req.url.startsWith('/api/')) {
@@ -94,9 +105,9 @@ const assert = require('node:assert/strict');
         req.on('end', () => {
           const payload = JSON.parse(body);
           stagePosts.push(payload);
-          assert.deepEqual(payload, { stages: { 'static/B': 'opt' } });
+          assert.deepEqual(payload.stages, { 'static/B': 'opt' });
           if (sourceFail) return send({}, 500, '本地读取模拟失败');
-          send(sourceResult(true));
+          send(sourceResult(true, payload.exclude_directories));
         });
         return;
       }
@@ -105,9 +116,16 @@ const assert = require('node:assert/strict');
     }
     if (req.url.startsWith('/api/projects/p/files/preview')) {
       if (fail) return send({}, 403, '无权访问该项目');
-      const includeReport = new URL(req.url,'http://test').searchParams.has('report_id');
-      const selectedPaths = includeReport ? [...paths,'结果文件/示例项目_项目报告_2026-12-03.html'] : paths;
-      release = () => send({ project_name: '示例项目', file_count: selectedPaths.length, calculation_count: 5, result_count: includeReport ? 3 : 2, structure_count: 2, bytes: 2048, paths: selectedPaths, warnings: [] });
+      const params = new URL(req.url,'http://test').searchParams;
+      const includeReport = params.has('report_id');
+      const available = includeReport ? [...paths,'结果文件/示例项目_项目报告_2026-12-03.html'] : paths;
+      const exclusions = params.getAll('exclude_paths');
+      const selectedPaths = available.filter(path => !exclusions.some(parent => path === parent || path.startsWith(parent + '/')));
+      release = () => send({ project_name: '示例项目', file_count: selectedPaths.length,
+        calculation_count:selectedPaths.filter(path => path.startsWith('计算文件/')).length,
+        result_count:selectedPaths.filter(path => path.startsWith('结果文件/')).length,
+        structure_count:selectedPaths.filter(path => path.startsWith('结构文件/')).length,
+        bytes:2048, paths:selectedPaths, available_paths:available, exclude_paths:exclusions, excluded_count:available.length-selectedPaths.length, warnings:[] });
       return;
     }
     if (req.url === '/api/projects/empty/files/preview?report_id=rpt_empty') return send({ file_count:1, calculation_count:0, result_count:1, structure_count:0, bytes:200, paths:['结果文件/空项目_项目报告_2026-12-04.html'], warnings:[] });
@@ -180,7 +198,7 @@ const assert = require('node:assert/strict');
     const phase = checkDialog.getByRole('combobox', { name: '阶段声明 static/B' });
     await phase.focus(); await phase.press('ArrowDown');
     await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter({ hasText: '结构优化' }).click();
-    await checkDialog.getByText('阶段声明已调整，重新检查后结果才会更新。').waitFor();
+    await checkDialog.getByText('检查范围或阶段声明已调整，重新检查后结果才会更新。').waitFor();
     await checkDialog.getByRole('button', { name: /重新检查/ }).click();
     await checkDialog.getByText('本次声明', { exact: true }).waitFor();
     await finding('ENCUT 跨目录不一致').waitFor();
@@ -192,6 +210,23 @@ const assert = require('node:assert/strict');
     sourceFail = false;
     await checkDialog.getByRole('button', { name: /重新检查/ }).click();
     await finding('ENCUT 跨目录不一致').waitFor();
+    await checkDialog.locator('.path-exclusions .ant-collapse-header').click();
+    const checkExclusions = checkDialog.getByRole('combobox', {name:'排除检查目录'});
+    await checkExclusions.click();
+    await checkExclusions.fill('static/B');
+    await page.locator('.ant-select-tree-treenode').filter({has:page.getByTitle('static/B',{exact:true})}).locator('.ant-select-tree-checkbox').click();
+    await page.locator('.ant-select-tree:visible').waitFor({state:'hidden'});
+    assert.match(await checkDialog.locator('.path-exclusions .ant-select-selection-item').innerText(), /static\/B/);
+    await checkDialog.locator('.source-check-intro').click();
+    await checkDialog.getByRole('button',{name:/重新检查/}).click();
+    await checkDialog.getByText(/不代表全项目通过/).waitFor();
+    assert.deepEqual(stagePosts.at(-1).exclude_directories, ['static/B']);
+    assert.equal(await finding('ENCUT 跨目录不一致').count(),0);
+    assert.match(await checkDialog.locator('.source-check-summary').innerText(),/排除 1/);
+    await checkDialog.getByRole('button',{name:'清空排除项'}).click();
+    await checkDialog.getByRole('button',{name:/重新检查/}).click();
+    await finding('ENCUT 跨目录不一致').waitFor();
+    assert.equal(stagePosts.at(-1).exclude_directories,undefined);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => { const rect = document.querySelector('.source-check-dialog').getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; });
     await page.screenshot({ path: '/tmp/vasp-source-check-mobile.png' });
@@ -234,6 +269,38 @@ const assert = require('node:assert/strict');
     for await (const chunk of stream) chunks.push(chunk);
     assert.deepEqual(Buffer.concat(chunks), zip);
     assert.equal(downloads.length, 1);
+    await dialog.locator('.path-exclusions .ant-collapse-header').click();
+    const exportExclusions = dialog.getByRole('combobox',{name:'排除打包文件或目录'});
+    const excludePath = async path => {
+      await exportExclusions.click();
+      await exportExclusions.fill(path);
+      await page.locator('.ant-select-tree-treenode').filter({has:page.getByTitle(path,{exact:true})}).locator('.ant-select-tree-checkbox').click();
+      await page.locator('.ant-select-tree:visible').waitFor({state:'hidden'});
+      await dialog.locator('.project-export-note').click();
+      await waitRelease();
+    };
+    await excludePath('计算文件/opt/M/INCAR');
+    await dialog.getByText('已排除 1 个文件，预览与 ZIP 仅包含其余 8 个文件。').waitFor();
+    assert.deepEqual(new URL(await downloadLink().getAttribute('href'),base).searchParams.getAll('exclude_paths'),['计算文件/opt/M/INCAR']);
+    await dialog.getByRole('textbox',{name:'搜索交付文件'}).fill('opt/M');
+    assert.equal(await tree.getByTitle('计算文件/opt/M/INCAR',{exact:true}).count(),0);
+    await tree.getByTitle('计算文件/opt/M/OUTCAR',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'清空排除项'}).click();
+    await waitRelease();
+    await excludePath('结果文件');
+    await dialog.getByText('已排除 2 个文件，预览与 ZIP 仅包含其余 7 个文件。').waitFor();
+    const filteredDownload = page.waitForEvent('download');
+    await downloadLink().click();
+    await filteredDownload;
+    assert.deepEqual(new URL(calls.filter(([,url]) => url.includes('/files.zip')).at(-1)[1],base).searchParams.getAll('exclude_paths'),['结果文件']);
+    await excludePath('计算文件');
+    await excludePath('结构文件');
+    await dialog.getByText('排除后没有可打包的文件，请调整或清空排除项。').waitFor();
+    assert.equal(await dialog.getByRole('button',{name:/下载 ZIP/}).isDisabled(),true);
+    await page.screenshot({path:'/tmp/vasp-delivery-exclusions-desktop.png'});
+    await dialog.getByRole('button',{name:'清空排除项'}).click();
+    await waitRelease();
+    await dialog.getByText('共 9 个文件 · 压缩前 2.0 KB').waitFor();
     await dialog.getByRole('checkbox', {name:'包含项目报告（离线 HTML）'}).check();
     await waitRelease();
     await dialog.getByRole('textbox', {name:'搜索交付文件'}).fill('.html');
@@ -285,6 +352,16 @@ const assert = require('node:assert/strict');
     });
     await dialog.getByRole('textbox', { name: '搜索交付文件' }).fill('frac/OUTCAR');
     await tree.getByTitle('计算文件/free_energy/PATH/1/frac/OUTCAR', { exact: true }).waitFor();
+    await dialog.locator('.path-exclusions .ant-collapse-header').click();
+    const mobileExclusions = dialog.getByRole('combobox',{name:'排除打包文件或目录'});
+    await mobileExclusions.click();
+    await mobileExclusions.fill('计算文件/free_energy/PATH/1/frac');
+    await page.locator('.ant-select-tree-treenode').filter({has:page.getByTitle('计算文件/free_energy/PATH/1/frac',{exact:true})}).locator('.ant-select-tree-checkbox').click();
+    await dialog.locator('.project-export-note').click();
+    await waitRelease();
+    await dialog.getByText('已排除 1 个文件，预览与 ZIP 仅包含其余 8 个文件。').waitFor();
+    await page.locator('.ant-select-tree:visible').waitFor({state:'hidden'});
+    assert.match(await dialog.locator('.path-exclusions .ant-select-selection-item').innerText(), /计算文件\/free_energy\/PATH\/1\/frac/);
     await page.screenshot({ path: '/tmp/vasp-delivery-files-mobile.png' });
     assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
     await dialog.getByRole('button', { name: /^关\s*闭$/ }).click();
@@ -293,7 +370,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, []);
     assert.ok(calls.every(([method, url]) => method === 'GET' || (method === 'POST' && ['/api/projects/p/source-check','/api/reports/assistant/empty'].includes(url))));
-    console.log('PASS project delivery: report checkbox/ZIP, failed generation retry, background completion updates report-only preview, source checks and original report/file/mobile flow; HTTP mocked.');
+    console.log('PASS project delivery: report checkbox/ZIP, failed generation retry, background completion updates report-only preview, source/export exclusions, clear/all excluded, exact preview/download scope, source checks and original report/file/mobile flow; HTTP mocked.');
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(-5000));
     throw error;

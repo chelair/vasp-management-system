@@ -1,6 +1,6 @@
 # 源文件检查
 
-日期：2026-12-04。入口为项目交付的“源文件检查”。发布状态见交接文档。
+日期：2026-12-07。入口为项目交付的“源文件检查”。发布状态见交接文档。
 
 ## 范围与复用
 
@@ -8,7 +8,7 @@
 
 ## 检查合同
 
-结果版本`source-check.2`。FAIL表示已确认的差异或无效输入，WARN表示漂移提醒、缺输入/显式值/原子对应或映像覆盖不足，PASS仅表示对应已读取检查项满足条件，不代表远端完整性、收敛、基态或科学结论充分。
+结果版本`source-check.3`。FAIL表示已确认的差异或无效输入，WARN表示漂移提醒、缺输入/显式值/原子对应或映像覆盖不足，PASS仅表示对应已读取检查项满足条件，不代表远端完整性、收敛、基态或科学结论充分。
 
 | 规则族 | 首发内容与等级 |
 | --- | --- |
@@ -35,7 +35,9 @@ MAGMOM展开`n*value`后，普通磁性为N个值，LNONCOLLINEAR/LSORBIT为3N�
 
 ## 接口与页面
 
-GET `/api/projects/{id}/source-check`按现有声明只读检查；POST同地址接收`{stages:{"opt/model1":"opt"}}`进行本次声明重查，支持opt/static/dos/frequency/neb/md/unknown。逐项目鉴权后才读取，声明只能引用当前项目返回的目录；非法目录400，模型校验按原400合同。两个接口no-store。沿用原认证与token scope；POST需要原写请求scope，但业务不落盘。
+GET `/api/projects/{id}/source-check`按现有声明只读检查；POST同地址接收`{stages:{"opt/model1":"opt"},exclude_directories:["free_energy/P/1/frac"]}`进行本次声明重查，支持opt/static/dos/frequency/neb/md/unknown。逐项目鉴权后才读取，声明只能引用当前项目返回的目录；非法目录400，模型校验按原400合同。两个接口no-store。沿用原认证与token scope；POST需要原写请求scope，但业务不落盘。
+
+`exclude_directories`支持字面相对目录及其子目录（按`/`边界匹配，`opt/A`不会误排除`opt/AB`），须覆盖至少一个当前项目计算目录；不支持排除单个NEB映像，应选择整条NEB路径。排除目录跳过输入正文读取、逐项规则和跨目录比较。`directories`仍返回全目录清单并标注`excluded`，`summary.directories/readable_incar`只统计参与检查的目录，另有`summary.excluded_directories`及顶层本次排除项。存在排除时总状态至少WARN，并注明结论仅适用于剩余范围；全排除时不返回检查项或PASS。UI选择与阶段声明一样仅当前窗口有效，重新检查后生效，清空再重查可恢复。
 
 同规则、同标题、同参数及同等级的检查合为一项，目录去重，保留各目录的参数值、原因和来源；不同等级分开展示。summary按合并后的检查项计数。每行证据增加`message`保留原始原因，原因不同时总项提示展开查看。
 
@@ -43,6 +45,6 @@ GET `/api/projects/{id}/source-check`按现有声明只读检查；POST同地址
 
 ## 必要验证
 
-`tests/test_source_checks.py`：已通过18项定向检查，覆盖归一化/分号/注释、跨阶段核心与可比性、自旋/数组、元素映射、功能漂移、阶段声明/元数据优先级、阶段规则、POTCAR后缀/顺序、VASP4缺名不假报匹配、NEB部分方向/端点/缺图及缺INCAR仍独立检查约束、平铺与续算归并、缺失/符号链接、注册扩展、真实HTTP鉴权及检查不落盘。新增频率SIGMA独立校验/阶段切换、8目录同类问题合并且逐目录原因完整、等级分离及汇总计数。使用临时data/密钥和Mock SSH。
+`tests/test_source_checks.py`：已通过21项定向检查，覆盖归一化/分号/注释、跨阶段核心与可比性、自旋/数组、元素映射、功能漂移、阶段声明/元数据优先级、阶段规则、POTCAR后缀/顺序、VASP4缺名不假报匹配、NEB部分方向/端点/缺图及缺INCAR仍独立检查约束、平铺与续算归并、缺失/符号链接、注册扩展、真实HTTP鉴权及检查不落盘。新增频率SIGMA独立校验/阶段切换、8目录同类问题合并且逐目录原因完整、等级分离及汇总计数。另覆盖排除前后比较与输入读取范围、同名前缀边界、仅排除频率子目录、整条NEB路径、全部排除、清空恢复、非法路径及HTTP合同。使用临时data/密钥和Mock SSH。
 
-`tests/browser/project-export.cjs`已通过真实App组件/HTTP Mock检查：合并项及各目录不同原因、原因搜索、证据展开、参数搜索、通过项筛选、阶段声明重查及不豁免ENCUT、失败重试、手机布局、原报告DOM保持，以及原文件树与ZIP下载。类型检查通过；构建与发布结果统一见交接文档。真实本地只读抽查已能返回精度漂移及NEB约束差异；N_Graphene_RuCu_NO3RR的`free_energy/M2_NO3RR/1/frac`按频率SIGMA=0.05通过，9目录缺输入提醒合为一项。不代表已核对远端当前文件或自动修复。
+`tests/browser/project-export.cjs`已通过真实App组件/HTTP Mock检查：合并项及各目录不同原因、原因搜索、证据展开、参数搜索、通过项筛选、阶段声明重查及不豁免ENCUT、失败重试、手机布局、原报告DOM保持，检查/打包排除与清空恢复、全排除禁用、路径选择与下载参数一致，以及原文件树与ZIP下载。类型检查通过；构建与发布结果统一见交接文档。真实本地只读抽查已能返回精度漂移及NEB约束差异；N_Graphene_RuCu_NO3RR的`free_energy/M2_NO3RR/1/frac`按频率SIGMA=0.05通过，9目录缺输入提醒合为一项。不代表已核对远端当前文件或自动修复。

@@ -1,0 +1,9 @@
+.path-exclusions { margin: 12px 0 16px; }
+.path-exclusions p { margin: 0 0 12px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.7; }
+.path-exclusions__controls { display: flex; align-items: flex-start; gap: 10px; }
+.path-exclusions__controls .ant-select { flex: 1; min-width: 0; }
+.path-exclusions__controls .ant-select-selection-item { max-width: 100%; }
+@media (max-width: 720px) {
+  .path-exclusions__controls { flex-wrap: wrap; }
+  .path-exclusions__controls .ant-select { flex-basis: 100%; }
+}

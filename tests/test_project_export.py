@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -331,6 +332,57 @@ class ProjectExportTests(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertEqual(set(Path(tempfile.gettempdir()).glob("vasp-export-*.zip")), existing)
+
+    def test_exclusion_preview_and_zip_agree_and_restoration_is_complete(self):
+        self.task("opt/M")
+        self.task("opt/M2")
+        self.put("opt/M/files/OUTCAR", "M output")
+        self.put("opt/M2/files/OUTCAR", "M2 output")
+        self.put("opt/M/files/INCAR", "input")
+        self.put("opt/M/pdos/DOS.dat", "processed")
+        self.put("opt/M/files/POSCAR.cif", "structure")
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        excluded = ["计算文件/opt/M/", "结果文件"]
+        view = export.preview(self.project, exclude_paths=excluded)
+        self.assertEqual(view["excluded_count"], 3)
+        self.assertEqual(view["paths"], ["结构文件/opt/M/POSCAR.cif", "计算文件/opt/M2/OUTCAR"])
+        self.assertEqual(len(view["available_paths"]), 5)
+        archive = export.build_archive(self.project, exclude_paths=excluded)
+        self.addCleanup(archive.unlink, missing_ok=True)
+        with zipfile.ZipFile(archive) as output:
+            self.assertEqual(output.namelist(), view["paths"])
+            self.assertEqual(output.read("计算文件/opt/M2/OUTCAR"), b"M2 output")
+        single = export.preview(self.project, exclude_paths=["计算文件/opt/M/INCAR"])
+        self.assertEqual(single["excluded_count"], 1)
+        self.assertIn("计算文件/opt/M/OUTCAR", single["paths"])
+        self.assertEqual(export.preview(self.project)["file_count"], 5)
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        with self.assertRaisesRegex(ValueError, "排除后"):
+            export.build_archive(self.project, exclude_paths=["计算文件", "结果文件", "结构文件"])
+        for path in ("../other", "/结果文件", "计算文件/../结果文件", "计算文件\\opt", ""):
+            with self.assertRaises(ValueError):
+                export.preview(self.project, exclude_paths=[path])
+
+    def test_http_exclusions_filter_download_including_selected_report(self):
+        self.task("opt/M")
+        self.put("opt/M/files/OUTCAR", "raw")
+        rid = self.saved_report()
+        storage.save_db({"projects": [self.project]}, backup=False)
+        prefix = self.base + f"/api/projects/{self.name}"
+        headers = {"Cookie": "vasp_token=" + self.token}
+        query = "?" + urlencode([("report_id", rid), ("exclude_paths", "结果文件")])
+        with urlopen(Request(prefix + "/files/preview" + query, headers=headers)) as response:
+            view = json.load(response)["data"]
+            self.assertEqual(view["excluded_count"], 1)
+            self.assertEqual(view["paths"], ["计算文件/opt/M/OUTCAR"])
+        with urlopen(Request(prefix + "/files.zip" + query, headers=headers)) as response:
+            with zipfile.ZipFile(io.BytesIO(response.read())) as output:
+                self.assertEqual(output.namelist(), view["paths"])
+        for path in ("/files/preview", "/files.zip"):
+            with self.assertRaises(HTTPError) as error:
+                urlopen(Request(prefix + path + "?" + urlencode({"exclude_paths": "../other"}), headers=headers))
+            self.assertEqual(error.exception.code, 400)
+            error.exception.close()
 
     def test_changed_file_aborts_archive_and_removes_temporary_zip(self):
         self.task("opt/M")

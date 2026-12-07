@@ -17,15 +17,16 @@ export interface SourceCheckResult {
   checked_at: string;
   project_name: string;
   status: CheckLevel;
-  summary: { PASS: number; WARN: number; FAIL: number; directories: number; readable_incar: number };
-  directories: { directory: string; stage: SourceStage; stage_source: string }[];
+  summary: { PASS: number; WARN: number; FAIL: number; directories: number; excluded_directories: number; readable_incar: number };
+  directories: { directory: string; stage: SourceStage; stage_source: string; excluded: boolean }[];
+  exclude_directories: string[];
   findings: SourceFinding[];
   warnings: string[];
   stages: { value: SourceStage; label: string }[];
   rules: { id: string; parameter: string; family: string; level: CheckLevel; scope: string }[];
 }
 
-export function checkSourceFiles(projectId: string, stages: Record<string, SourceStage> = {}): Promise<SourceCheckResult> {
+export function checkSourceFiles(projectId: string, stages: Record<string, SourceStage> = {}, excludeDirectories: string[] = []): Promise<SourceCheckResult> {
   const path = `/projects/${encodeURIComponent(projectId)}/source-check`;
-  return Object.keys(stages).length ? request(path, { method: 'POST', body: JSON.stringify({ stages }) }) : request(path);
+  return Object.keys(stages).length || excludeDirectories.length ? request(path, { method: 'POST', body: JSON.stringify({ stages, ...(excludeDirectories.length ? { exclude_directories: excludeDirectories } : {}) }) }) : request(path);
 }

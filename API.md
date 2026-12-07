@@ -290,10 +290,10 @@ NEB巡检结果补充：`force_thresholds`来自实际输出目录INCAR负EDIFFG
 | `GET /servers` | — | 服务器名/主机/队列系统/节点分组 | 多服务器扩展 |
 | `GET /health` | — | `uptime/startedAt`（判断后端是否已重启） | 健康检查 |
 | `GET /projects/{project_id}` | — | 单项目详情（含 `deadline` / `calc_description` / `expected_results` / `urgency` / `priority_quadrant`） | 项目管理编辑弹窗取数 |
-| `GET /projects/{project_id}/files/preview` | `?report_id=` 可选完整项目报告 | `project_name/file_count/bytes/calculation_count/result_count/structure_count/paths[]/warnings[]` | 本地计算、结果与CIF结构文件提取预览；每次校验项目权限 |
-| `GET /projects/{project_id}/files.zip` | `?report_id=` 与预览一致 | 附件 ZIP：`<项目名>_文件提取.zip` | 原生浏览器下载支持登录 Cookie；完成后清理临时 ZIP |
+| `GET /projects/{project_id}/files/preview` | `?report_id=` 可选完整项目报告；重复 `exclude_paths=` 排除文件/目录 | `project_name/file_count/bytes/calculation_count/result_count/structure_count/paths[]/available_paths[]/exclude_paths[]/excluded_count/warnings[]` | 本地计算、结果与CIF结构文件提取预览；每次校验项目权限 |
+| `GET /projects/{project_id}/files.zip` | `?report_id=&exclude_paths=…&exclude_paths=…` 与预览一致 | 附件 ZIP：`<项目名>_文件提取.zip` | 原生浏览器下载支持登录 Cookie；完成后清理临时 ZIP |
 | `GET /projects/{project_id}/source-check` | — | `version/checked_at/status/summary/directories[]/findings[]/warnings[]/stages[]/rules[]` | 按现有阶段声明只读检查本地源文件 |
-| `POST /projects/{project_id}/source-check` | `{stages?: {"项目内目录": "opt/static/dos/frequency/neb/md/unknown"}}` | 同GET；阶段声明只用于本次检查，不落盘 | 逐项目鉴权；目录须属于当前项目，非法声明400 |
+| `POST /projects/{project_id}/source-check` | `{stages?: {"项目内目录": "opt/static/dos/frequency/neb/md/unknown"}, exclude_directories?: string[]}` | 同GET；阶段声明只用于本次检查，不落盘 | 逐项目鉴权；目录须属于当前项目，非法声明400 |
 | `GET /reports/project/{report_id}/notes` | — | 报告注解 `{key: {analysis_note, paper_note, updated_at}}`；key 见 §4（`type_*` / `task_id` / `path:<group_id>`） | 结果分析 / 论文参考 |
 | `GET /reports/project/{report_id}/edits` | — | 隐藏状态 `{hidden_sections[], hidden_elements[]}` | 报告页隐藏项恢复 |
 | `GET /jobs/tasks/{task_id}/outcar-tail` | `?lines=40&image=` | OUTCAR 尾部（异常结束的任务点错误信息看最后数行）；返回 `{text, source, dir, lines}`。**优先级（2026-10-13 调整）**：未归档任务**直接读远端最新目录** —— 远端脚本自己按版本号挑最新 `conN`（NEB 再挑该 `conN` 里**最近修改**的映像 OUTCAR），本地那两份可能停在上一次同步的旧 conN；远端不可用才退回 归档摘要 `reports/outcar_tail.txt` → 本地镜像 `files/OUTCAR`。已归档任务仍走 摘要（秒回）→ 镜像 → 远端 |
@@ -305,7 +305,9 @@ NEB巡检结果补充：`force_thresholds`来自实际输出目录INCAR负EDIFFG
 
 文件提取可选report_id加入当前项目的完整报告，路径为`结果文件/<项目名>_项目报告_<日期>.html`。省略时不含报告；支持只有报告而无计算文件的ZIP。先校验项目访问，再校验所选报告索引/内容属于同一项目；报告缺失、失效或属于其他项目返回400，不静默丢弃。复用原HTML导出的`render_saved_html`，包含当前保存的正文/注解/编辑/隐藏设置/排版与内联SVG、PNG、CIF、3D及交互运行时，不读取旧HTML副本。GET预览/下载不生成或保存报告。窗口“生成报告/重新生成报告”复用既有`POST /reports/assistant/{project_id}`及原后台进度/失败重试，完成后报告列表与提取清单更新；生成沿用原AI批注设置与连接，关闭窗口不停止后台任务。报告未生成或生成中时，勾选报告的ZIP按钮不可用；取消勾选可仅提取文件。
 
-源文件检查结果版本`source-check.2`，finding包含`rule_id/family/level(PASS|WARN|FAIL)/title/message/parameter/directories[]/evidence[]`；证据含目录、阶段、值、逐目录原因message、源文件路径和SHA256。同规则/标题/参数/等级合并展示，summary按合并后的各等级检查项计数，并含目录/可读INCAR数量。复用交付文件和原有有界读取器，不连接远端、不改计算/项目文件，不阻断导出或作业；GET/POST均no-store并沿用原token scope。核心与可比性标签跨阶段比较，SIGMA在非频率目录间比较、频率独立要求0.05；IBRION/NSW等只按阶段检查；MAGMOM按N/非共线3N，U/J/L按元素种类数与元素身份映射，NEB按各原子三个T/F方向。缺失/未核实不默认当作一致。完整规则、来源限制、声明优先级和扩展方式见[源文件检查](docs/source-checks.md)。
+文件提取的`exclude_paths`为相对于ZIP顶层的字面路径（如`结果文件/ele/model2/pdos`或`计算文件/opt/A/OUTCAR`），选目录排除全部子项，按`/`边界匹配；非法相对路径400。`paths`及数量/字节只含保留文件，`available_paths`为可恢复的完整清单，`excluded_count`为实际排除文件数；ZIP采用同一过滤逻辑，全部排除400，不生成空包。与检查排除独立，仅本次请求有效。
+
+源文件检查结果版本`source-check.3`，finding包含`rule_id/family/level(PASS|WARN|FAIL)/title/message/parameter/directories[]/evidence[]`；证据含目录、阶段、值、逐目录原因message、源文件路径和SHA256。同规则/标题/参数/等级合并展示，summary按合并后的各等级检查项计数，并含参与检查的目录/可读INCAR及排除目录数量。`exclude_directories`在读取输入及比较前排除字面目录和子目录，须覆盖当前项目计算目录；`directories`保留全目录及`excluded`标志，顶层回传排除项。存在排除时总状态至少WARN并说明仅检查剩余范围，全部排除不返回PASS。复用交付文件和原有有界读取器，不连接远端、不改计算/项目文件，不阻断导出或作业；GET/POST均no-store并沿用原token scope。核心与可比性标签跨阶段比较，SIGMA在非频率目录间比较、频率独立要求0.05；IBRION/NSW等只按阶段检查；MAGMOM按N/非共线3N，U/J/L按元素种类数与元素身份映射，NEB按各原子三个T/F方向。缺失/未核实不默认当作一致。完整规则、来源限制、声明优先级和扩展方式见[源文件检查](docs/source-checks.md)。
 
 ### 3.2 巡检结果
 

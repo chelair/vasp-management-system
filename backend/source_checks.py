@@ -15,11 +15,12 @@ from batch_check import parse_poscar_layout
 from dates import now_iso
 from input_state import parse_incar_text
 from project_export import collect
+from path_exclusions import is_excluded, normalize_exclusions
 from structure_check_evidence import open_directory, read_file
 from task_paths import task_dir
 import os
 
-VERSION = "source-check.2"
+VERSION = "source-check.3"
 STAGES = {"opt": "结构优化", "static": "静态", "dos": "DOS/PDOS", "frequency": "频率", "neb": "NEB", "md": "分子动力学", "unknown": "未声明"}
 ALIASES = {"relax": "opt", "optimization": "opt", "ele": "static", "scf": "static", "pdos": "dos", "frac": "frequency", "freq": "frequency"}
 
@@ -123,7 +124,7 @@ def stage_for(path: str, task: dict, declarations: dict, metadata: dict) -> tupl
     return fallback.get(task.get("task_type"), "unknown"), "任务类型"
 
 
-def load_records(project: dict, declarations: dict) -> tuple[list[dict], list[str]]:
+def load_records(project: dict, declarations: dict, exclusions: list[str]) -> tuple[list[dict], list[str]]:
     root = project_root(project)
     files, warnings = collect(project)
     folders = defaultdict(dict)
@@ -160,6 +161,10 @@ def load_records(project: dict, declarations: dict) -> tuple[list[dict], list[st
             continue
         task = tasks.get(path) or next((task for parent, task in sorted(tasks.items(), key=lambda item: -len(item[0])) if path.startswith(parent + "/")), {})
         stage, stage_source = stage_for(path, task, declarations, project.get("source_check_stages") or {})
+        if is_excluded(path, exclusions):
+            records.append({"directory": path, "stage": stage, "stage_source": stage_source,
+                            "params": {}, "inputs": {}, "images": [], "excluded": True})
+            continue
         inputs = {name: read(folders[path].get(name)) for name in ("INCAR", "POSCAR", "POTCAR")}
         images = []
         if task.get("task_type") == "neb":
@@ -381,15 +386,24 @@ def check_records(records: list[dict]) -> list[dict]:
     return list(grouped.values())
 
 
-def check_project(project: dict, declarations: dict | None = None) -> dict:
-    records, warnings = load_records(project, declarations or {})
+def check_project(project: dict, declarations: dict | None = None, exclude_directories: list[str] | None = None) -> dict:
+    exclusions = normalize_exclusions(exclude_directories)
+    all_records, warnings = load_records(project, declarations or {}, exclusions)
+    unknown = [path for path in exclusions if not any(is_excluded(row["directory"], [path]) for row in all_records)]
+    if unknown:
+        raise ValueError("排除项不是当前项目的计算目录：" + ", ".join(unknown))
+    records = [row for row in all_records if not row.get("excluded")]
+    excluded = [row["directory"] for row in all_records if row.get("excluded")]
+    if excluded:
+        warnings.append(f"本次已排除 {len(excluded)} 个计算目录；结论仅适用于其余 {len(records)} 个目录，不代表全项目通过。")
     findings = check_records(records)
     counts = {level: sum(item["level"] == level for item in findings) for level in ("PASS", "WARN", "FAIL")}
     return {"version": VERSION, "checked_at": now_iso(), "project_name": project["name"],
             "status": "FAIL" if counts["FAIL"] else "WARN" if counts["WARN"] or warnings or not records else "PASS",
-            "summary": {**counts, "directories": len(records), "readable_incar": sum(row["inputs"]["INCAR"]["status"] == "AVAILABLE" for row in records)},
-            "directories": [{"directory": row["directory"], "stage": row["stage"], "stage_source": row["stage_source"],
-                             "inputs": {name: {key: value for key, value in info.items() if key != "text"} for name, info in row["inputs"].items()}} for row in records],
+            "summary": {**counts, "directories": len(records), "excluded_directories": len(excluded), "readable_incar": sum(row["inputs"]["INCAR"]["status"] == "AVAILABLE" for row in records)},
+            "directories": [{"directory": row["directory"], "stage": row["stage"], "stage_source": row["stage_source"], "excluded": bool(row.get("excluded")),
+                             "inputs": {name: {key: value for key, value in info.items() if key != "text"} for name, info in row["inputs"].items()}} for row in all_records],
+            "exclude_directories": exclusions,
             "findings": findings, "warnings": warnings,
             "stages": [{"value": key, "label": label} for key, label in STAGES.items()],
             "rules": [{"id": "consistency." + rule.tag, "parameter": rule.tag, "family": rule.family, "level": rule.level, "scope": "project_non_frequency" if rule.tag == "SIGMA" else "project_cross_stage"} for rule in PARAMETER_RULES]}

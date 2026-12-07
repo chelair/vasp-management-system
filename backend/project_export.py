@@ -12,6 +12,7 @@ import zipfile
 
 from ai_workspace import directory, project_root
 from task_paths import task_dir
+from path_exclusions import is_excluded, normalize_exclusions
 
 
 VASP_FILES = {
@@ -178,8 +179,10 @@ def collect(project: dict, report_id: str | None = None) -> tuple[list[ExportFil
     return sorted(entries.values(), key=lambda entry: entry.name), sorted(warnings)
 
 
-def preview(project: dict, report_id: str | None = None) -> dict:
-    files, warnings = collect(project, report_id)
+def preview(project: dict, report_id: str | None = None, exclude_paths: list[str] | None = None) -> dict:
+    exclusions = normalize_exclusions(exclude_paths)
+    all_files, warnings = collect(project, report_id)
+    files = [item for item in all_files if not is_excluded(item.name, exclusions)]
     return {
         "project_name": project["name"],
         "file_count": len(files),
@@ -188,14 +191,19 @@ def preview(project: dict, report_id: str | None = None) -> dict:
         "result_count": sum(item.name.startswith("结果文件/") for item in files),
         "structure_count": sum(item.name.startswith("结构文件/") for item in files),
         "paths": [item.name for item in files],
+        "available_paths": [item.name for item in all_files],
+        "exclude_paths": exclusions,
+        "excluded_count": len(all_files) - len(files),
         "warnings": warnings,
     }
 
 
-def build_archive(project: dict, report_id: str | None = None) -> Path:
+def build_archive(project: dict, report_id: str | None = None, exclude_paths: list[str] | None = None) -> Path:
+    exclusions = normalize_exclusions(exclude_paths)
     files, _ = collect(project, report_id)
+    files = [item for item in files if not is_excluded(item.name, exclusions)]
     if not files:
-        raise ValueError("此项目还没有可提取的本地计算、结果或 CIF 结构文件")
+        raise ValueError("排除后没有可打包的文件，请调整排除项" if exclusions else "此项目还没有可提取的本地计算、结果或 CIF 结构文件")
     fd, name = tempfile.mkstemp(prefix="vasp-export-", suffix=".zip")
     os.close(fd)
     archive = Path(name)

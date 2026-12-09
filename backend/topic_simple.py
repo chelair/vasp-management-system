@@ -38,6 +38,8 @@ def create(user,conversation,question,request,*,run_id='',project_ids=None,previ
     if not isinstance(ads,str) or len(ads)>100:raise ValueError('请说明吸附物名称')
     db=load_db();projects=properties.authorized_projects(db,user,project_ids or [conversation['project_id']])
     if len(projects)>4:raise ValueError('一次最多查看四个项目')
+    if request.get('property_id') == 'research.risk':
+        return create_risk(user,conversation,question,request,projects,run_id=run_id)
     if request.get('property_id') == 'neb.barrier':
         from topic_reaction import create as reaction_create
         refresh=False
@@ -181,6 +183,70 @@ def create(user,conversation,question,request,*,run_id='',project_ids=None,previ
     return topics._commit(user,doc,(previous or {}).get('revision'))
 
 
+def create_risk(user,conversation,question,request,projects,*,run_id=''):
+    """Qualitative assessment uses the topic lifecycle without a numerical recipe."""
+    text=request.get('assessment') or {}
+    if any(not text.get(k,'').strip() for k in ('background','problem','explanation','recommendation')):
+        raise ValueError('风险报告请填写背景/预期、问题、可能根因explanation和讨论方案recommendation')
+    title=request.get('title') or '研究预期偏离风险讨论'
+    if not isinstance(title,str) or not 1<=len(title.strip())<=200:raise ValueError('报告标题最多200字')
+    fingerprint=digest(request)
+    if run_id:
+        for meta in topics.list_for(user,conversation['id']):
+            if meta.get('run_id')==run_id:
+                prior=topics.load(user,meta['topic_id'])
+                if prior.get('request_fingerprint')==fingerprint:return prior
+                raise ValueError('本轮已有风险报告，请用update_topic_report修改原报告')
+    queries=[q.casefold() for q in request['model_queries']]
+    research=[{k:p.get(k) for k in ('project_id','name','calc_description','expected_results')} for p in projects]
+    records=[]
+    for p in projects:
+        for t in p.get('tasks',[]):
+            if is_auxiliary_task(t):continue
+            identity=' '.join(str(t.get(k) or '') for k in ('task_id','model_name','dir_path','remote_dir')).casefold()
+            if any(q in identity for q in queries):
+                records.append({'project_id':p['project_id'],**{k:copy.deepcopy(t.get(k)) for k in
+                    ('task_id','model_name','dir_path','remote_dir','status','last_energy','last_check_time')}})
+    data={'projects':[{k:p[k] for k in ('project_id','name')} for p in projects],
+          'research_context':research,'task_records':records,
+          'science':{'property_id':'research.risk','status':'QUALITATIVE','results':[],'inputs':[],
+                     'formal_conclusion_allowed':False,'warnings':[],'gaps':[]},
+          'facts':[],'gaps':[],'choices':[],'candidates':[],'assumptions':[],
+          'library':{'blocks':[],'evidence':{}}}
+    doc={'schema_version':'topic.1.0.0','report_type':'topic','topic_id':'topic_'+uuid.uuid4().hex,
+         'owner':topics._owner(user),'conversation_id':conversation['id'],'run_id':run_id,
+         'original_question':question,'title':title,'created_at':now_iso(),
+         'project_ids':[p['project_id'] for p in projects],'projects':data['projects'],
+         'property_ids':['research.risk'],'request':copy.deepcopy(request),'request_fingerprint':fingerprint,
+         'data':data,'evidence_fingerprint':digest(data),'stage':'saved',
+         'sections':[{'section_id':k,'title':v} for k,v in
+                     [('problem','问题描述'),('causes','可能根因'),('options','解决方案')]],
+         'selections':[],'narratives':{},'blocks':[],'hidden_block_ids':[],'deleted_block_ids':[],
+         'assessment_edits':copy.deepcopy(text),
+         'simple':{'version':'risk.topic.1','questions':[],'warnings':[],'notes':str(request.get('notes',''))[:8000],
+                   'show_warnings':False}}
+    return topics._commit(user,doc)
+
+
+def render_risk_html(doc,*,auto_print=False):
+    from topic_content import assessment
+    value=assessment(doc);esc=lambda x:html.escape(str(x),quote=True)
+    causes=''.join('<li>'+esc(line.strip())+'</li>' for line in value.get('explanation','').splitlines() if line.strip())
+    options=''.join('<li>'+esc(line.strip())+'</li>' for line in value.get('recommendation','').splitlines() if line.strip())
+    impact='<p class="impact">'+esc(value['impact'])+'</p>' if value.get('impact') else ''
+    decision='<p class="decision">讨论重点：'+esc(value['decision'])+'</p>' if value.get('decision') else ''
+    css="""*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#243244;font:15px/1.7 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:32px 28px}h1{font-size:27px;line-height:1.35;margin:0 0 24px}h2{font-size:18px;margin:0 0 12px}.card{background:white;border:1px solid #e1e6ed;border-radius:12px;padding:20px 24px;margin:16px 0}.risk{border-left:5px solid #c23b36;background:#fff8f6}.expectation{color:#6f524c;margin:0}.signal{font-size:21px;line-height:1.5;color:#ac2925;font-weight:750;margin:14px 0}.impact{margin-bottom:0}.decision{padding-top:12px;border-top:1px solid #e5eaf0;color:#325a77}ul,ol{margin:0;padding-left:22px}li+li{margin-top:10px}.options{border-left:5px solid #328472}footer{color:#6a7687;font-size:12px;margin-top:20px}@media(max-width:560px){main{padding:20px 14px}.card{padding:18px}h1{font-size:23px}.signal{font-size:19px}}@page{size:A4;margin:14mm}@media print{body{background:white;font-size:11pt}main{max-width:none;padding:0}h1{font-size:20pt;margin-bottom:14px}.card{break-inside:avoid;padding:14px 18px;margin:12px 0;print-color-adjust:exact}li+li{margin-top:7px}}"""
+    script='<script>window.addEventListener("load",()=>window.print())</script>' if auto_print else ''
+    return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; base-uri \'none\'">'
+            '<title>'+esc(doc['title'])+'</title><style>'+css+'</style></head><body><main><h1>'+esc(doc['title'])+'</h1>'
+            '<section class="card risk"><h2>问题描述</h2><p class="expectation">'+esc(value.get('background',''))+'</p>'
+            '<p class="signal">'+esc(value.get('problem',''))+'</p>'+impact+'</section>'
+            '<section class="card"><h2>可能根因</h2><ul>'+causes+'</ul></section>'
+            '<section class="card options"><h2>解决方案</h2><ol>'+options+'</ol>'+decision+'</section>'
+            '<footer>风险讨论 · 方案供比较与验证</footer></main>'+script+'</body></html>')
+
+
 def create_generic(user,conversation,question,request,*,conversation_notes=(),**kwargs):
     """Existing registered recipes/blocks; a useful report does not require LLM planning rounds."""
     display={k:request[k] for k in ('title','notes','show_warnings','assessment','objective') if k in request}
@@ -274,6 +340,8 @@ def rebuild(user,topic_id):
 
 
 def render_html(doc,*,auto_print=False,stale=False):
+    if doc['simple'].get('version') == 'risk.topic.1':
+        return render_risk_html(doc,auto_print=auto_print)
     if doc['simple'].get('version') == 'reaction.topic.1':
         from topic_reaction import render_html as reaction_html
         return reaction_html(doc,auto_print=auto_print,stale=stale)

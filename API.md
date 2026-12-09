@@ -942,6 +942,8 @@ python3 scripts/log_error_case.py --project FS_Kaolin --task task_1789455573013_
 
 ## 4.8 AI 工作台
 
+定性风险专题沿用 `create_topic_report`，指定 `property_id=research.risk`、1至4个 `model_queries`，以及必填非空的 `assessment.background/problem/explanation/recommendation` 和可选 impact/decision。explanation/recommendation 每行分别作为根因/讨论方案。返回原 topic_id/revision/content，编辑和导出沿用原接口；冻结项目预期和相关任务记录，不调用科学数值配方，不允许自填能量/几何数值或 HTML。报告排除项中提及 NEB 不触发端点核对；实际 NEB 诊断或续算建议继续要求相关路径证据。
+
 前端 `/ai`，接口统一前缀 `/api/ai/chat`。支持对话、本地上下文及按项目约束的文件工作区；不开放任意代码/SSH或计算执行，报告和托管计划按专用工具写入。需人类账号登录；每条连接、会话和运行按 `user_id` 隔离，即使管理员也不能通过这些接口读取其他人的私有记录。项目会话额外检查当前项目可见权限，失去权限后不再返回历史内容。
 
 生成快照附本人同项目最多8条用户原话（优先映射/参考能量，按时间展示）和最近6份本人报告索引；只在生成开始读取，不为每个工具重复加载历史。只读结果完全相同时压缩模型上下文旧副本，工具仍重新读取、鉴权并完整审计，预算按实际保留内容计量。NEB建议按涉及路径逐一要求端点诊断；纯进度和文字排版不额外强制取结构。Bader工具返回interpretation_limits明确数值收敛未测试、机制未确立，差值不能自动解释为饱和或反证。

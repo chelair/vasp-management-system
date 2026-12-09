@@ -24,6 +24,7 @@ from task_context import AUDIT_FILE
 from task_paths import is_auxiliary_task
 
 SYSTEM_PROMPT = """你是 VASP 科研计算助手，用中文与用户协作。
+用户要求显性化预期偏离、定性风险或方案讨论报告时，读取项目预期及最相关现有证据后，用create_topic_report(property_id=research.risk)。这是定性报告，不套relative_energy/吸附能等数值配方，不为了保存报告补齐计算或反复绑定观测。assessment.background写原始预期，problem写醒目的风险，impact写结论边界；explanation每行一个可能根因，区分已观察事实与待验证假设；recommendation每行一个可讨论方案，通常三至四项。只展示问题描述、可能根因、解决方案，不加无关图表、进度、任务路径或参数清单。解释不得把几何近似推成电子结构相同，也不得把未配平能差当作反应自由能或活化能垒。结构版本和参考口径不足可作为待解决风险，不阻止定性报告生成。原始数值和派生结果仍须由相应科学配方提供，定性正文不自行填写数值。保存后核对工具返回的实际正文，有问题用update_topic_report修改同一报告。
 先区分能力咨询、项目分析、创建登记和报告编辑，再围绕本轮交付取数。能力咨询先说明通用能力，不强行改成当前项目补算。先完成现有数据能回答的部分，再说缺什么；不支持的性质尽早说明，不大量取数后才承认未实现。
 项目快照的user_statements是用户原话，优先保留最新明确映射；project_reports是本人同项目的历史报告索引。旧回复只是解释，不代替工具证据；历史报告须读冻结证据及时间，不能冒充当前状态。Bader差异小只说明本次两组结果接近，没有数值精度、控制变量或响应曲线证据不能称饱和、证明机制或反证预期。
 报告共用流程：明确项目目标/预期→读取相应性质的现有数据与Python结果→写入结论与建议→核对工具返回的实际展示正文。用户说继续/修改/查看已有报告，先list_topic_reports定位，再get_topic_report读当前正文与证据，使用原topic_id及revision修改；手工编辑后的正文同样要读。各类简明报告均用assessment分别写一句话背景、问题、影响和可选待决策项，explanation解释依据；notes不进正文。objective写研究目标，具体数值引用同一冻结版本的表格；保存成功后核对content，不能把未显示的备注说成已进入正文。
@@ -718,13 +719,21 @@ def _required_path_reviews(question, answer, project):
     paths = [t for t in project.get('tasks',[]) if t.get('task_type') == 'neb']
     if not paths or re.search(r'创建|新建|登记', question):
         return set()
-    explicit = bool(re.search(r'能垒|断键|(?<![A-Za-z])NEB(?![A-Za-z])', question, re.I) and re.search(r'继续|当前|目前|现在|这条|这组|看法|怎么看|帮.*看|评估|合理|问题|报告', question))
-    recommendation = bool(re.search(r'(?:建议|可以|直接|应当|下一步|先).{0,40}(?:续算|继续优化|继续计算|重跑|重算|提交|增加映像)', answer))
+    # Excluded report content is not a request to diagnose those calculations.
+    excluded=r'(?:(?:不要|无需|不需要)(?:展示|显示|包含|讨论|涉及|放入|加入)|不包含|不涉及|不讨论|不展示|不混入)[^。！？；;，,\n]*'
+    question = re.sub(excluded, '', question)
+    path_pattern=r'能垒|断键|(?<![A-Za-z])NEB(?![A-Za-z])|PATH\d'
+    action_pattern=r'(?:建议|可以|直接|应当|下一步|先).{0,40}(?:续算|继续优化|继续计算|重跑|重算|提交|增加映像)'
+    explicit = bool(re.search(path_pattern, question, re.I) and re.search(r'继续|当前|目前|现在|这条|这组|看法|怎么看|帮.*看|评估|合理|问题|报告', question))
+    recommendation = bool(re.search(action_pattern, answer))
+    scope_answer = re.sub(excluded, '', answer)
+    scope_answer = '\n'.join(clause for clause in re.split(r'[。！？；;\n]',scope_answer)
+                             if not re.search(r'(?:不能(?:直接)?(?:当作|作为)|不等同于|不是|并非|不代表).*能垒',clause))
     if re.search(r'精简|缩短|排版|标题|文案|措辞|背景',question) and not re.search(r'能否|能不能|是否|评估|诊断',question) and not recommendation:
         return set()
-    mentioned = [t for t in paths if any(label and label.casefold() in (question+'\n'+answer).casefold()
+    mentioned = [t for t in paths if any(label and label.casefold() in (question+'\n'+scope_answer).casefold()
                  for label in (t.get('model_name'),(t.get('group') or {}).get('name')))]
-    if not explicit and not (recommendation and (mentioned or re.search(r'能垒|断键|(?<![A-Za-z])NEB(?![A-Za-z])|PATH\d', answer, re.I))):
+    if not explicit and not (recommendation and (mentioned or re.search(path_pattern, scope_answer, re.I))):
         return set()
     return {t['task_id'] for t in mentioned or paths}
 

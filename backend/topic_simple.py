@@ -31,7 +31,7 @@ def create(user,conversation,question,request,*,run_id='',project_ids=None,previ
     allowed={'property_id','model_queries','adsorbate_query','targets','title','notes','show_warnings','assessment','objective','bond_elements','fragment_elements','contact_elements',
              'common_oxygen_reference','reference_report_id','surface_side','reference_conditions','adsorbate_reference_type','reaction_correspondence'}
     if not isinstance(request,dict) or set(request)-allowed:raise ValueError('请只提供研究性质、体系名称和吸附物名称')
-    if 'assessment' in request:validate_assessment(request['assessment'])
+    if 'assessment' in request and request.get('property_id')!='research.risk':validate_assessment(request['assessment'])
     queries=request.get('model_queries') or []
     if not isinstance(queries,list) or not 1<=len(queries)<=4 or any(not isinstance(q,str) or not q.strip() or len(q)>100 for q in queries):raise ValueError('请说明要研究的体系名称（最多四个）')
     ads=request.get('adsorbate_query','')
@@ -186,8 +186,6 @@ def create(user,conversation,question,request,*,run_id='',project_ids=None,previ
 def create_risk(user,conversation,question,request,projects,*,run_id=''):
     """Qualitative assessment uses the topic lifecycle without a numerical recipe."""
     text=request.get('assessment') or {}
-    if any(not text.get(k,'').strip() for k in ('background','problem','explanation','recommendation')):
-        raise ValueError('风险报告请填写背景/预期、问题、可能根因explanation和讨论方案recommendation')
     title=request.get('title') or '研究预期偏离风险讨论'
     if not isinstance(title,str) or not 1<=len(title.strip())<=200:raise ValueError('报告标题最多200字')
     fingerprint=digest(request)
@@ -225,26 +223,33 @@ def create_risk(user,conversation,question,request,projects,*,run_id=''):
          'assessment_edits':copy.deepcopy(text),
          'simple':{'version':'risk.topic.1','questions':[],'warnings':[],'notes':str(request.get('notes',''))[:8000],
                    'show_warnings':False}}
+    from topic_risk import attach,bind_assessment
+    attach(doc,projects)
+    doc['assessment_edits'],doc['assessment_bindings']=bind_assessment(doc,text)
+    if any(not doc['assessment_edits'].get(k,'').strip() for k in ('background','problem','explanation','recommendation')):
+        raise ValueError('风险报告请填写背景/预期、问题、可能根因explanation和讨论方案recommendation')
     return topics._commit(user,doc)
 
 
 def render_risk_html(doc,*,auto_print=False):
     from topic_content import assessment
+    from topic_risk import comparison_html, CSS
     value=assessment(doc);esc=lambda x:html.escape(str(x),quote=True)
     causes=''.join('<li>'+esc(line.strip())+'</li>' for line in value.get('explanation','').splitlines() if line.strip())
     options=''.join('<li>'+esc(line.strip())+'</li>' for line in value.get('recommendation','').splitlines() if line.strip())
     impact='<p class="impact">'+esc(value['impact'])+'</p>' if value.get('impact') else ''
     decision='<p class="decision">讨论重点：'+esc(value['decision'])+'</p>' if value.get('decision') else ''
     css="""*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#243244;font:15px/1.7 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:32px 28px}h1{font-size:27px;line-height:1.35;margin:0 0 24px}h2{font-size:18px;margin:0 0 12px}.card{background:white;border:1px solid #e1e6ed;border-radius:12px;padding:20px 24px;margin:16px 0}.risk{border-left:5px solid #c23b36;background:#fff8f6}.expectation{color:#6f524c;margin:0}.signal{font-size:21px;line-height:1.5;color:#ac2925;font-weight:750;margin:14px 0}.impact{margin-bottom:0}.decision{padding-top:12px;border-top:1px solid #e5eaf0;color:#325a77}ul,ol{margin:0;padding-left:22px}li+li{margin-top:10px}.options{border-left:5px solid #328472}footer{color:#6a7687;font-size:12px;margin-top:20px}@media(max-width:560px){main{padding:20px 14px}.card{padding:18px}h1{font-size:23px}.signal{font-size:19px}}@page{size:A4;margin:14mm}@media print{body{background:white;font-size:11pt}main{max-width:none;padding:0}h1{font-size:20pt;margin-bottom:14px}.card{break-inside:avoid;padding:14px 18px;margin:12px 0;print-color-adjust:exact}li+li{margin-top:7px}}"""
-    script='<script>window.addEventListener("load",()=>window.print())</script>' if auto_print else ''
+    runtime=topics.r2._interactive(topics.composition(doc))
+    script='<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),1500))</script>' if auto_print else ''
     return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; base-uri \'none\'">'
-            '<title>'+esc(doc['title'])+'</title><style>'+css+'</style></head><body><main><h1>'+esc(doc['title'])+'</h1>'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; worker-src blob:; base-uri \'none\'">'
+            '<title>'+esc(doc['title'])+'</title><style>'+css+CSS+'</style></head><body><main><h1>'+esc(doc['title'])+'</h1>'
             '<section class="card risk"><h2>问题描述</h2><p class="expectation">'+esc(value.get('background',''))+'</p>'
-            '<p class="signal">'+esc(value.get('problem',''))+'</p>'+impact+'</section>'
+            '<p class="signal">'+esc(value.get('problem',''))+'</p>'+impact+'</section>'+comparison_html(doc)+
             '<section class="card"><h2>可能根因</h2><ul>'+causes+'</ul></section>'
             '<section class="card options"><h2>解决方案</h2><ol>'+options+'</ol>'+decision+'</section>'
-            '<footer>风险讨论 · 方案供比较与验证</footer></main>'+script+'</body></html>')
+            '<footer>风险讨论 · 方案供比较与验证</footer></main>'+runtime+script+'</body></html>')
 
 
 def create_generic(user,conversation,question,request,*,conversation_notes=(),**kwargs):
@@ -311,9 +316,20 @@ def answer(user,topic_id,payload):
 def update_content(user,topic_id,payload):
     doc=topics.load(user,topic_id)
     if not doc.get('simple'):raise ValueError('请先重新生成简明报告')
-    if set(payload)-{'expected_revision','title','objective','notes','blocks','deleted_block_ids','show_warnings','assessment'}:raise ValueError('只可编辑标题、文字和展示顺序')
+    if set(payload)-{'expected_revision','title','objective','notes','blocks','deleted_block_ids','show_warnings','assessment','refresh_evidence'}:raise ValueError('只可编辑标题、文字和展示顺序')
+    if type(payload.get('refresh_evidence',False)) is not bool:raise ValueError('refresh_evidence必须为布尔值')
+    if payload.get('refresh_evidence'):
+        if doc['simple'].get('version')!='risk.topic.1':raise ValueError('请使用该类报告原有的重新取数入口')
+        from topic_risk import attach,refresh_text_quantities
+        attach(doc,properties.authorized_projects(load_db(),user,doc['project_ids']))
+        refresh_text_quantities(doc)
     if 'assessment' in payload:
-        doc['assessment_edits']={**doc.get('assessment_edits',{}),**validate_assessment(payload['assessment'])}
+        if doc['simple'].get('version')=='risk.topic.1':
+            from topic_risk import bind_assessment
+            text,bindings=bind_assessment(doc,payload['assessment'])
+            doc['assessment_bindings']=[b for b in doc.get('assessment_bindings',[]) if b['field'] not in text]+bindings
+        else:text=validate_assessment(payload['assessment'])
+        doc['assessment_edits']={**doc.get('assessment_edits',{}),**text}
     if 'objective' in payload:
         if not isinstance(payload['objective'],str) or len(payload['objective'])>1000:raise ValueError('分析重点最多1000字')
         doc['request']['objective']=payload['objective']

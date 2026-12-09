@@ -1,6 +1,7 @@
 """Restricted R4 tools in the existing AI workspace loop; no execution tools."""
 from __future__ import annotations
 import json
+import re
 
 from topic_content import ASSESSMENT_SCHEMA
 
@@ -27,12 +28,12 @@ REPORT_TARGET={**TARGET,'properties':{**TARGET['properties'],**{role:INPUT for r
 TOOLS=[
     tool('list_topic_reports','查找本人在当前项目的已有报告（含其他对话），返回原对话、编号、标题、保存时间和当前修订。用户说继续、修改或查看已有报告时先查询并读取原报告，不因换对话或同名重新创建。',
          {'query':{'type':'string','maxLength':200},'offset':{'type':'integer','minimum':0}}),
-    tool('create_topic_report','定性风险/预期偏离/方案讨论使用property_id=research.risk，不需要数值配方或完整计算。assessment.background写预期，problem写风险，impact写影响；explanation每行一个根因（区分事实与假设），recommendation每行一个讨论方案。导出仅问题描述、可能根因、解决方案三部分，不包含原始提示词或数据清单。不要为风险报告套relative_energy或为保存反复取数。其他科研报告：开头用assessment.background/problem/impact各一句话写背景、问题和影响；确需选择才写decision一句话。explanation在后面解释为什么，不复述摘要。NEB/断键诊断先analyze_reaction_path核对目标与端点，再以neb.barrier及路径名生成问题—影响—解决办法和带标注结构对照；assessment按上述摘要与解释分开写，不把报错/缺口/警告写成notes。必要选择返回对话卡，非必要警告在对话总结。无需逐个计划元素。服务端自己查授权项目数据、使用注册配方与Python计算、选择现有报告元素并保存可读报告。所有报告按最少必要数据生成初步结果，保留可独立计算的部分；k点/参数差异、未收敛、缺结构图片或验证记录仅在对话提醒。只有必要数据缺失、已确认严重结构异常或任务/组成明确不对应时阻止受影响结果。正式科学校验另用evaluate_property，不作为生成前置条件。吸附能有三个角色的有限能量就给初步结果。仅多候选或无法确定角色时返回简短问题，界面自动给用户选择/自定义回答。你是用户与报告间的翻译官：可以理解口语/别名，先search_report_data查实际任务，再自行传targets绑定角色；不需要用户给task_id。用户在本轮或历史对话给过的能量可直接作为对应角色的energy_ev，或energy_value+energy_unit，并用source_quote引用用户原话；不需要存在分子任务。推断/假设须在note说明，不能伪装为计算事实。用户的标题和分析重点可直接传入，警告只在对话总结。不先写文章再找数字。',
+    tool('create_topic_report','风险/预期偏离报告用property_id=research.risk，model_queries为相关模型或自由能路径；服务端一次自动冻结已有3D、能量、振动修正、收敛和横向比较。无需套数值配方或先重复读取所有结构。简明不等于纯文字：默认保留这些基础证据，按模型并列、同一中间体对齐。assessment.background/problem/impact写预期、风险和范围；explanation每行一个根因，recommendation每行一个方案。其他科研报告：开头用assessment.background/problem/impact各一句话写背景、问题和影响；确需选择才写decision一句话。explanation在后面解释为什么，不复述摘要。NEB/断键诊断先analyze_reaction_path核对目标与端点，再以neb.barrier及路径名生成问题—影响—解决办法和带标注结构对照；assessment按上述摘要与解释分开写，不把报错/缺口/警告写成notes。必要选择返回对话卡，非必要警告在对话总结。无需逐个计划元素。服务端自己查授权项目数据、使用注册配方与Python计算、选择现有报告元素并保存可读报告。所有报告按最少必要数据生成初步结果，保留可独立计算的部分；k点/参数差异、未收敛、缺结构图片或验证记录仅在对话提醒。只有必要数据缺失、已确认严重结构异常或任务/组成明确不对应时阻止受影响结果。正式科学校验另用evaluate_property，不作为生成前置条件。吸附能有三个角色的有限能量就给初步结果。仅多候选或无法确定角色时返回简短问题，界面自动给用户选择/自定义回答。你是用户与报告间的翻译官：可以理解口语/别名，先search_report_data查实际任务，再自行传targets绑定角色；不需要用户给task_id。用户在本轮或历史对话给过的能量可直接作为对应角色的energy_ev，或energy_value+energy_unit，并用source_quote引用用户原话；不需要存在分子任务。推断/假设须在note说明，不能伪装为计算事实。用户的标题和分析重点可直接传入，警告只在对话总结。不先写文章再找数字。',
          {'property_id':{'type':'string'},'model_queries':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':4},'adsorbate_query':{'type':'string','maxLength':100},'project_ids':{'type':'array','items':{'type':'string'},'maxItems':4},'targets':{'type':'array','items':REPORT_TARGET,'maxItems':4},'common_oxygen_reference':{'type':'boolean'},'reference_report_id':{'type':'string'},'surface_side':{'type':'string','enum':['start','end']},'title':{'type':'string','maxLength':200},'notes':{'type':'string','maxLength':8000},'show_warnings':{'type':'boolean'},'objective':{'type':'string','maxLength':1000},'assessment':ASSESSMENT_SCHEMA,'bond_elements':{'type':'array','items':{'type':'string'},'minItems':2,'maxItems':2},'fragment_elements':{'type':'array','items':{'type':'string'},'maxItems':12},'contact_elements':{'type':'array','items':{'type':'string'},'maxItems':12}},('property_id','model_queries')),
     tool('search_report_data','按用户的别名/口语寻找可用任务和当前对话中的用户给定数据。可留空query先看任务目录，再由你理解并用task_id绑定报告角色；名称不必与用户输入完全相同。返回用户原话供取数，最新要求优先。只读授权项目，不执行计算作业。',
          {'query':{'type':'string','maxLength':200},'project_ids':{'type':'array','items':{'type':'string'},'maxItems':4},'offset':{'type':'integer','minimum':0}}),
-    tool('update_topic_report','修改同一报告的标题、分析重点objective和assessment（各类简明报告共用）：background/problem/impact各一句话，decision有待决策项才写，explanation随后解释为什么；不要把长篇背景塞进objective。也可调整内容顺序；返回实际展示正文，保存后核对。notes只是内部备注，不进正文。不会改底层能量和计算结果。',
-         {'topic_id':{'type':'string'},'expected_revision':{'type':'integer'},'title':{'type':'string'},'objective':{'type':'string','maxLength':1000},'notes':{'type':'string'},'show_warnings':{'type':'boolean'},'assessment':ASSESSMENT_SCHEMA,'blocks':{'type':'array','items':{'type':'string'}},'deleted_block_ids':{'type':'array','items':{'type':'string'}}},('topic_id','expected_revision')),
+    tool('update_topic_report','修改同一报告的标题、分析重点objective和assessment（各类简明报告共用）：background/problem/impact各一句话，decision有待决策项才写，explanation随后解释为什么；不要把长篇背景塞进objective。也可调整内容顺序；返回实际展示正文，保存后核对。需要补充或更新风险报告的3D/能量时使用refresh_evidence=true；服务端取数，不可编造科学数值或伪造证据；可直接引用表中已有数值，由后端匹配唯一冻结来源并规范显示精度。普通文字编辑保留冻结数据。notes只是内部备注，不进正文。',
+         {'topic_id':{'type':'string'},'expected_revision':{'type':'integer'},'title':{'type':'string'},'objective':{'type':'string','maxLength':1000},'notes':{'type':'string'},'show_warnings':{'type':'boolean'},'assessment':ASSESSMENT_SCHEMA,'blocks':{'type':'array','items':{'type':'string'}},'deleted_block_ids':{'type':'array','items':{'type':'string'}},'refresh_evidence':{'type':'boolean','description':'显式补充或更新风险报告的结构/能量证据；普通文字编辑保持false，不重读上游。'}},('topic_id','expected_revision')),
     tool('list_topic_projects','查找当前用户可访问项目，只读名称/ID/任务数。专题跨项目查询须逐项目鉴权，最多4项目。默认直接使用会话项目，不要求用户手工查已有数据。',
          {'query':{'type':'string','maxLength':100},'offset':{'type':'integer','minimum':0}}),
     tool('prepare_topic_report','专题流程第一步：解析问题后给property_id和model_queries，服务端自动找任务、验证唯一结构关系/当前快照，复用R3计算，再冻结相关R2候选。DOS比较用dos.comparison（仅已有图及能量参考，不新增派生公式）。吸附能用adsorption.simple，model_queries为各表面体系如[LMR,LIC@LMR]，adsorbate_query为明确吸附物如H2；采用最小数据模式：可由AI匹配角色，也可直接使用用户给定参考能量；质量问题仅提示。不要把电子吸附能当自由能。多位点不能随机选，必要数值缺失应在对话中直接询问，不生成缺口报告。氧参考仅可复用已有人工参考报告；common_oxygen_reference仅表示待确认的共同参考条件。原始问题由运行记录提供，不能伪造。',
@@ -60,6 +61,18 @@ def _model_report(doc, *, include_evidence=False, **page):
     import topic_reports as topics
     from topic_content import readback
     result = topics.summary(doc) | readback(doc, **page)
+    if doc['data'].get('comparison'):
+        structures={b['block_id'] for b in doc['blocks'] for r in b.get('source_refs',[])
+                    if doc['data']['library']['evidence'].get(r['evidence_id'],{}).get('payload',{}).get('contcar_cif')}
+        result['comparison_coverage']={'version':doc['data']['comparison']['version'],'models':[
+            {'label':m['label'],'states':len(m['states']),
+             'structures':sum(s['block_id'] in structures for s in m['states']),
+             'dft_delta_ev':m['dft_delta_ev'],'corrected_delta_ev':m['corrected_delta_ev'],
+             'difference_from_first_ev':m['difference_from_first_ev']} for m in doc['data']['comparison']['models']]}
+    if doc.get('simple',{}).get('version')=='risk.topic.1':
+        result['risk_evidence_binding']={'model_queries':doc['request']['model_queries'],
+            'refresh_supported':True,'needs_initial_refresh':not bool(doc['data'].get('comparison')),
+            'next_action':'需要补充/更新3D和能量时直接update_topic_report(refresh_evidence=true)，沿用已绑定模型，不必重新搜索任务。正文可直接引用表中已有数值，后端匹配唯一冻结事实并规范精度；不能自算新数值。'}
     if not include_evidence and 'path_evidence' in result:
         paths = result.pop('path_evidence')
         result['path_evidence_index'] = [{k:p[k] for k in ('path_name','path_task_id','sources')} for p in paths]
@@ -69,6 +82,15 @@ def _model_report(doc, *, include_evidence=False, **page):
 
 def _same_project_report(doc, conversation):
     return bool(conversation.get('project_id') and conversation['project_id'] in doc['project_ids'])
+
+
+def _matches_task_query(task,query):
+    if not query:return True
+    identity=' '.join(str(v or '') for v in (task.get('model_name'),task.get('task_id'),
+             (task.get('group') or {}).get('name'),str(task.get('dir_path') or '').split('/',1)[-1])).casefold()
+    if query.casefold() in identity:return True
+    terms=re.findall(r'[A-Za-z][A-Za-z0-9_.-]*',query)
+    return any(term.casefold() in identity for term in terms)
 
 
 def dispatch(user,conversation,run_id,name,arguments):
@@ -82,7 +104,8 @@ def dispatch(user,conversation,run_id,name,arguments):
     if name=='list_topic_reports':
         query=arguments.get('query','');offset=arguments.get('offset',0)
         if not isinstance(query,str) or len(query)>200 or type(offset) is not int or offset<0:raise ValueError('报告查询范围无效')
-        items=[r for r in topics.list_for(user,project_id=conversation['project_id']) if query.casefold() in r['title'].casefold()]
+        terms=query.casefold().split()
+        items=[r for r in topics.list_for(user,project_id=conversation['project_id']) if all(term in r['title'].casefold() for term in terms)]
         return {'items':[{k:r[k] for k in ('topic_id','title','revision','stage','updated_at','conversation_id')} for r in items[offset:offset+20]],
                 'total':len(items),'next_offset':offset+20 if len(items)>offset+20 else None}
     if name=='search_report_data':
@@ -93,7 +116,7 @@ def dispatch(user,conversation,run_id,name,arguments):
         query=arguments.get('query','');offset=arguments.get('offset',0)
         if not isinstance(query,str) or len(query)>200 or type(offset) is not int or not 0<=offset<=2000:raise ValueError('查询范围无效')
         matches=[{'project_id':p['project_id'],'project':p['name'],'task_id':t['task_id'],'name':t.get('model_name'),'type':t.get('task_type'),'energy_ev':t.get('last_energy'),'status':t.get('status')}
-                 for p in projects for t in p.get('tasks',[]) if not is_auxiliary_task(t) and (not query or query.casefold() in (str(t.get('model_name',''))+' '+t['task_id']).casefold())]
+                 for p in projects for t in p.get('tasks',[]) if not is_auxiliary_task(t) and _matches_task_query(t,query)]
         with ai_chat_store.database() as db:
             ai_chat_store.owned(db,'conversations',conversation['id'],str(user['user_id']))
             rows=db.execute("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY seq DESC LIMIT 40",(conversation['id'],)).fetchall()

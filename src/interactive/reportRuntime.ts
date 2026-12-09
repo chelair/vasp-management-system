@@ -90,7 +90,9 @@ function mountOne(host: HTMLElement, data: ReportData): boolean {
     const fromBader = host.getAttribute('data-source') === 'bader';
     const payload = (fromBader ? data.bader : data.structure)?.[taskId];
     if (!payload) return false;
-    const handle = mountStructure3D(host, payload, { bader: fromBader, height: 420 });
+    const requestedHeight = Number(host.getAttribute('data-height'));
+    const height = Number.isFinite(requestedHeight) && requestedHeight >= 200 && requestedHeight <= 600 ? requestedHeight : 420;
+    const handle = mountStructure3D(host, payload, { bader: fromBader, height });
     if (!handle) return false; // 没有 3Dmol / WebGL 失败 → 保留静态三视图 PNG
     // 正文里紧跟其后的三视图 PNG：屏幕隐藏、打印/PDF 显示（导出器只给结构 3D 用）
     if (!fromBader) {

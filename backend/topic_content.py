@@ -17,10 +17,13 @@ ASSESSMENT_SCHEMA = {'type': 'object', 'properties': {
 BRIEF_CSS = '.report-brief{background:#edf5fa!important;border-left:4px solid #2c6c94!important}.report-brief h2{margin-bottom:14px}.report-brief p{display:grid;grid-template-columns:5.5em 1fr;gap:12px;margin:10px 0}.report-brief b{color:#285675}.report-brief span{white-space:pre-wrap}.report-why{margin:28px 0 12px}@media print{.report-brief{print-color-adjust:exact}}'
 
 
-def validate_assessment(value):
+def validate_assessment(value, *, quantity_filter=None):
     if not isinstance(value, dict) or set(value)-set(ASSESSMENT_FIELDS) or any(not isinstance(v,str) or len(v)>1800 for v in value.values()):
         raise ValueError('报告文字只接受背景、问题、影响、待决策项和解释；兼容旧结论与建议')
-    if any(re.search(r'\d+(?:\.\d+)?\s*(?:eV|Å|埃|电子伏)|<[^>]+>',v) for v in value.values()):
+    if any(re.search(r'<[^>]+>',v) for v in value.values()):
+        raise ValueError('报告文字不接受HTML；数值由Python证据提供')
+    remainder={k:quantity_filter(k,v) for k,v in value.items()} if quantity_filter else value
+    if any(re.search(r'\d+(?:\.\d+)?\s*(?:eV|Å|埃|电子伏)',v) for v in remainder.values()):
         raise ValueError('数值由Python证据块提供；结论只写定性解释，不接受自填数值或HTML')
     return value
 

@@ -942,7 +942,9 @@ python3 scripts/log_error_case.py --project FS_Kaolin --task task_1789455573013_
 
 ## 4.8 AI 工作台
 
-定性风险专题沿用 `create_topic_report`，指定 `property_id=research.risk`、1至4个 `model_queries`，以及必填非空的 `assessment.background/problem/explanation/recommendation` 和可选 impact/decision。explanation/recommendation 每行分别作为根因/讨论方案。返回原 topic_id/revision/content，编辑和导出沿用原接口；冻结项目预期和相关任务记录，不调用科学数值配方，不允许自填能量/几何数值或 HTML。报告排除项中提及 NEB 不触发端点核对；实际 NEB 诊断或续算建议继续要求相关路径证据。
+定性风险专题沿用 `create_topic_report`，指定 `property_id=research.risk`、1至4个 `model_queries`，以及必填非空的 `assessment.background/problem/explanation/recommendation` 和可选 impact/decision。服务端自动冻结相关自由能组的3D、DFT能量、已有振动修正、收敛与来源，按模型列、中间体行横向对齐。`comparison_coverage` 返回模型、结构数量和固定Python算术结果；未配平的台阶差不冒充反应自由能或活化能垒。缺结构保留能量，已确认频率结构不对应时不合成修正能量。原风险报告同时返回 `risk_evidence_binding`（已绑定的model_queries、refresh_supported、needs_initial_refresh），补证不必重新搜索任务。正文引用已有能量须由后端唯一匹配冻结原值/显示精度；显式“约”的近似匹配成功后规范为表格精度，来源绑定保存在assessment_bindings，未知/歧义值仍拒绝，证据刷新同步更新绑定数字。
+
+`update_topic_report` 及原 `PUT /api/reports/topic/{id}/content` 接受可选布尔值 `refresh_evidence`，仅风险专题显式设true时更新同一报告的证据修订；普通文字编辑保持冻结，不能由客户端提交伪造的Evidence或数值。原topic_id/revision/content、编辑和导出接口保持。报告排除项中提及NEB不触发端点核对；实际NEB诊断或续算建议继续要求相关路径证据。
 
 前端 `/ai`，接口统一前缀 `/api/ai/chat`。支持对话、本地上下文及按项目约束的文件工作区；不开放任意代码/SSH或计算执行，报告和托管计划按专用工具写入。需人类账号登录；每条连接、会话和运行按 `user_id` 隔离，即使管理员也不能通过这些接口读取其他人的私有记录。项目会话额外检查当前项目可见权限，失去权限后不再返回历史内容。
 

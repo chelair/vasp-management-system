@@ -163,6 +163,8 @@ export interface AtomicForceAtom {
 export interface AtomicForces {
   task_id: string;
   task_type: string;
+  /** NEB 中间映像为修正力，端点为原始力；OPT/frac 保持原始力。 */
+  force_kind?: 'neb' | 'neb_climbing' | 'raw_endpoint';
   /** NEB 才有：映像编号 */
   image: string | null;
   /** 受力取自哪个远端工作目录 */

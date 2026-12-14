@@ -3,6 +3,8 @@
 数据来源：远端**结构来源目录**里 OUTCAR 的最后一个 `TOTAL-FORCE` 块，元素与固定原子标志取
 同一目录的 CONTCAR；NEB 初末态在 CONTCAR 缺失或为空时取同目录 POSCAR。
 解析**直接复用 `batch_check`**（不复制一套）。
+OPT/frac 保持原始原子力。NEB 中间映像用同一步的切线/投影重建普通或爬山修正力，
+并核对优化器 max/RMS 摘要；端点仍取原始力。无法核实修正时不以原始力代替。
 
 **目录口径（关键）**：受力必须与界面显示的 CONTCAR 来自**同一个目录**——所以按巡检同步结构时
 记录的 `task.last_structure_dirs.CONTCAR`（如 `con5`；`""` = 任务主目录）取力，而不是"当前最新 conN"。
@@ -30,7 +32,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -69,6 +73,10 @@ class AtomicForceError(Exception):
         self.extra = extra or {}
 
 
+class NebForceError(AtomicForceError):
+    """已经取得力块，但缺少可核实的 NEB 修正信息，无需再深读 OUTCAR。"""
+
+
 # ---------------------------------------------------------------- 缓存
 
 
@@ -105,6 +113,8 @@ def _read_cache(
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("schema") != CACHE_SCHEMA:
             return None  # 口径变化后的旧缓存直接作废（例如端点伪结果那版）
+        if data.get("task_type") == "neb" and "force_kind" not in data:
+            return None  # NEB 旧缓存存的是原始力；OPT 缓存保持有效。
         return data
     except Exception:  # noqa: BLE001 - 缓存损坏当作没有
         return None
@@ -251,6 +261,8 @@ def _all_images_script(remote_dir: str, analysis_dirs: List[str]) -> str:
         "    continue",
         "  fi",
         '  echo "@@@IMG $img"',
+        '  echo "@@@ENDPOINT"',
+        '  if [ "$img" = "$FIRST" ] || [ "$img" = "$LAST" ]; then echo 1; else echo 0; fi',
     ]
     lines += [f"  {line}" for line in _image_probe_lines('$d/', '$STRUCTURE')]
     lines += [
@@ -290,6 +302,7 @@ def _probe_of(chunk: str) -> Dict[str, Any]:
     # 用 _slice 而不是 _after：最后一段后面跟着 "@@@END" 标记，不能混进 base64
     tail_b64 = _slice(chunk, "@@@TAIL\n", "@@@IMGDONE").strip()
     return {
+        "neb_endpoint": _slice(chunk, "@@@ENDPOINT\n", "@@@STRUCTURE").strip() == "1",
         "structure": _slice(chunk, "@@@STRUCTURE\n", "@@@META").strip() or "CONTCAR",
         "contcar": _decode(contcar_b64),
         "tail": _decode(tail_b64),
@@ -299,6 +312,64 @@ def _probe_of(chunk: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------- 组装载荷
+
+
+_NUMBER = r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?"
+
+
+def _neb_forces(text, forces, fixed):
+    """从同一离子步重建 NEB 矢量，以优化器摘要区分普通/爬山映像。
+
+    VTST 不打印爬山映像编号。比较同一步的 max/RMS，避免从异步写入的
+    其他映像能量或已被编辑的 INCAR 猜测。摘要不足以区分时不返回猜测矢量。
+    """
+    step = text[text.rfind("TOTAL-FORCE"):]
+
+    def values(pattern):
+        match = re.search(pattern, step)
+        if not match:
+            raise NebForceError(409, "NEB 末步修正受力尚不完整，稍后刷新重试")
+        return tuple(float(v.replace("D", "E").replace("d", "e")) for v in match.groups())
+
+    if "NEBCELL:" in step:
+        raise NebForceError(409, "该 NEB 使用晶胞耦合，暂不支持重建逐原子修正受力")
+    tangent_match = re.search(r"NEB:\s*Tangent\s*\n\s*-+\s*\n", step)
+    if not tangent_match:
+        raise NebForceError(409, "NEB 末步缺少路径切线，暂时无法计算修正受力")
+    tangent = []
+    for line in step[tangent_match.end():].splitlines():
+        if not re.fullmatch(rf"\s*({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})\s*", line):
+            break
+        tangent.append(tuple(float(v.replace("D", "E").replace("d", "e")) for v in line.split()))
+    if len(tangent) != len(forces):
+        raise NebForceError(409, "NEB 末步切线与原子数不一致，稍后刷新重试")
+    spring, real = values(rf"NEB: projections on to tangent \(spring, REAL\)\s+({_NUMBER})\s+({_NUMBER})")
+    _, _, dneb = values(rf"NEB: forces: par spring, perp REAL, dneb\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})")
+    if dneb != 0:
+        raise NebForceError(409, "该 NEB 含额外 DNEB 力，OUTCAR 未提供其逐原子矢量，暂无法重建")
+    maximum, rms = values(rf"FORCES:\s*max atom,\s*RMS\s*=?\s*({_NUMBER})\s+({_NUMBER})")
+    # TOTAL-FORCE 六位小数，切线五位小数，投影系数六位小数。
+    tolerance = 2e-5 * max(1, abs(spring) + 2 * abs(real))
+    candidates = []
+    for kind, coefficient in (("neb", spring - real), ("neb_climbing", -2 * real)):
+        corrected = [
+            tuple(0.0 if fixed[i] else f + coefficient * t for f, t in zip(force, direction))
+            for i, (force, direction) in enumerate(zip(forces, tangent))
+        ]
+        norms = [sum(v * v for v in force) for force in corrected]
+        candidate_max = math.sqrt(max(norms))
+        candidate_rms = math.sqrt(sum(norms) / len(norms))
+        if (abs(candidate_max - maximum) <= tolerance
+                and abs(candidate_rms - rms) <= tolerance * math.sqrt(len(forces))):
+            candidates.append((corrected, kind))
+    if not candidates:
+        raise NebForceError(409, "重建的 NEB 受力与 OUTCAR 优化器摘要不符，暂不显示逐原子修正受力")
+    if len(candidates) == 2 and any(
+        abs(a - b) > tolerance for f, g in zip(candidates[0][0], candidates[1][0]) for a, b in zip(f, g)
+    ):
+        raise NebForceError(409, "OUTCAR 摘要无法区分普通与爬山映像，暂无法确定逐原子修正受力")
+    corrected, kind = candidates[0]
+    return corrected, kind, (maximum, rms)
 
 
 def _elements_of(layout: Optional[Dict[str, Any]]) -> Optional[List[str]]:
@@ -403,6 +474,13 @@ def _build_payload(
             f"{structure} 原子数（{layout.get('n_atoms')}）与 OUTCAR 受力行数（{len(forces)}）不一致"
         )
 
+    neb_stats = None
+    force_kind = "raw_endpoint"
+    if task_type == "neb" and not probe.get("neb_endpoint", False):
+        if layout is None or layout.get("n_atoms") != len(forces) or len(fixed) != len(forces):
+            raise NebForceError(409, "NEB 原子数或固定标记不完整，暂无法计算修正受力")
+        forces, force_kind, neb_stats = _neb_forces(probe["tail"], forces, fixed)
+
     atoms: List[Dict[str, Any]] = []
     for index, (fx, fy, fz) in enumerate(forces):
         fx = float(fx)
@@ -421,12 +499,13 @@ def _build_payload(
             atom["element"] = elements[index]
         atoms.append(atom)
 
-    stats = compute_force_stats(forces, fixed or None)
+    stats = neb_stats if neb_stats is not None else compute_force_stats(forces, fixed or None)
     return (
         {
             "task_id": task_id,
             "schema": CACHE_SCHEMA,
             "task_type": task_type,
+            **({"force_kind": force_kind} if task_type == "neb" else {}),
             "image": image,
             "work_dir": work_dir,
             "structure": structure,
@@ -665,6 +744,9 @@ def _fetch_all_images(
                 probe=probe,
                 thresholds=thresholds,
             )
+        except NebForceError as e:
+            warnings.append(f"映像 {label}：{e.message}")
+            continue
         except AtomicForceError as e:
             # 尾部窗口里没有力块 → 回远端定位最后一个 TOTAL-FORCE 再取一次（见 _deep_block_script）
             deep = ""

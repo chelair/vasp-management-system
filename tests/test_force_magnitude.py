@@ -99,6 +99,11 @@ class ForceMagnitudeTests(unittest.TestCase):
             # 00 缺 CONTCAR，03 的 CONTCAR 为空；01 同时存在但固定标记不同，02 仅有插值 POSCAR。
             (base / "03" / "CONTCAR").write_text("")
             (base / "01" / "CONTCAR").write_text(structure.replace("F F F", "T T T"))
+            (base / "01" / "OUTCAR").write_text(outcar +
+                "NEB: Tangent\n-----\n0 0 1\n0 0 0\n\n"
+                "NEB: forces: par spring, perp REAL, dneb 0 9.00005 0\n"
+                "NEB: projections on to tangent (spring, REAL) 0 0\n"
+                "FORCES: max atom, RMS 9 6.363996\n")
 
             def run_local(_server, encoded_script):
                 script = atomic_forces.base64.b64decode(encoded_script).decode()
@@ -156,6 +161,21 @@ class ForceMagnitudeTests(unittest.TestCase):
                 self.assertIsNone(atomic_forces._read_cache(base, "test", None))
             path.write_text(json.dumps({"schema": atomic_forces.CACHE_SCHEMA, "force_max": 0.05}))
             self.assertEqual(atomic_forces._read_cache(base, "test", None)["force_max"], 0.05)
+
+    def test_only_neb_old_raw_cache_is_invalidated(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            path = atomic_forces._cache_path(base, "test", "01")
+            data = {"schema": atomic_forces.CACHE_SCHEMA, "task_type": "neb", "force_max": .1}
+            path.write_text(json.dumps(data))
+            self.assertIsNone(atomic_forces._read_cache(base, "test", "01"))
+            data["force_kind"] = "neb"
+            path.write_text(json.dumps(data))
+            self.assertIsNotNone(atomic_forces._read_cache(base, "test", "01"))
+            data.pop("force_kind")
+            data["task_type"] = "opt"
+            path.write_text(json.dumps(data))
+            self.assertIsNotNone(atomic_forces._read_cache(base, "test", "01"))
 
 
 if __name__ == "__main__":

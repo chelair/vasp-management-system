@@ -85,13 +85,14 @@ interface Props {
 /** 3D 工具栏里的「查看原子受力」按钮 + 图例（巡检详情页专用，作业管理不显示）。 */
 export function AtomicForceControl({ state, disabledReason, note }: Props) {
   const { message } = App.useApp();
+  const correctedNeb = state.data?.force_kind === 'neb' || state.data?.force_kind === 'neb_climbing';
   // 说明（如元素序列与当前结构对不上）用弹窗提示，不在工具栏常驻文字
   useEffect(() => {
     if (state.enabled && note) message.warning(note);
   }, [state.enabled, note, message]);
   return (
     <span className="atomic-force">
-      <Tooltip title={disabledReason ?? '低于收敛阈值统一为浅绿，达到或超过阈值为黄→红，最大未达标受力为红色；固定原子为灰色'}>
+      <Tooltip title={disabledReason ?? `${correctedNeb ? '当前显示 NEB 修正后受力。' : ''}低于收敛阈值统一为浅绿，达到或超过阈值为黄→红，最大未达标受力为红色；固定原子为灰色`}>
         <span className="atomic-force__switch">
           <Switch
             size="small"
@@ -101,7 +102,7 @@ export function AtomicForceControl({ state, disabledReason, note }: Props) {
             onChange={state.toggle}
           />
           <ThunderboltOutlined />
-          查看原子受力
+          {correctedNeb ? 'NEB 修正受力' : '查看原子受力'}
         </span>
       </Tooltip>
     </span>

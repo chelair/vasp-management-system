@@ -323,12 +323,12 @@ export default function JobsTree({
   onAddStructure,
 }: Props) {
   // 已关闭项目排到最后（灰色显示、默认折叠子项），与总览 / 巡检中心口径一致
-  const orderedProjects = [
+  const orderedProjects = useMemo(() => [
     ...projects.filter((p) => !p.closed),
     ...projects.filter((p) => p.closed),
-  ];
+  ], [projects]);
 
-  const treeData: DataNode[] = orderedProjects.map((p) => ({
+  const treeData = useMemo<DataNode[]>(() => orderedProjects.map((p) => ({
     key: `p:${p.id}`,
     icon: (
       <FolderOpenOutlined
@@ -378,7 +378,7 @@ export default function JobsTree({
       </span>
     ),
     children: buildProjectChildren(p, onNewTask, onNewGroup, onAddStructure),
-  }));
+  })), [orderedProjects, onNewTask, onNewGroup, onAddStructure]);
 
   /**
    * 选中项对应的树节点 key。

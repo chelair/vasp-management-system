@@ -49,7 +49,15 @@ const assert = require('node:assert/strict');
     const select = text => page.locator('.job-tree__task-name').getByText(text, { exact: true }).click();
     const leave = () => page.getByRole('link', { name: '离开页面' }).click();
     const back = () => page.getByRole('link', { name: '返回作业' }).click();
-    await page.goto(base + '/jobs'); await selected('B');
+    const firstInput = page.waitForResponse(r => r.url().endsWith('/B/input'));
+    await page.goto(base + '/jobs'); await selected('B'); await firstInput;
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(calls.filter(([,url]) => url.endsWith('/files')), [['GET','/api/jobs/tasks/B/files']]);
+    assert(!calls.some(([,url]) => url.startsWith('/api/jobs/nodes')), 'overview does not request the cluster');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/jobs/nodes')),
+      page.getByRole('tab', {name:'提交脚本',exact:true}).click(),
+    ]);
     await select('C'); await selected('C');
     await page.getByRole('tab', { name: 'INCAR', exact: true }).click();
     await leave(); await back(); await selected('C');

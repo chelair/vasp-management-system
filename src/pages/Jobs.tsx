@@ -217,45 +217,6 @@ export default function Jobs() {
   }, [loading, selectedProjectId, selectedTaskId, selectedStructureKey,
     selectedNebGroupKey, activeTab, nebActiveTab, eleActiveTab]);
 
-  /** 首次打开/刷新：扫描所有子项本地目录，构建文件清单并回填文件就绪状态 */
-  const scanAllLocalDirs = useCallback(async (ps: Project[]) => {
-    const results = await Promise.all(
-      ps.flatMap((p) => p.tasks).map(async (t) => {
-        try {
-          return { task: t, files: await fetchTaskFiles(t.task_id) };
-        } catch {
-          return { task: t, files: [] as TaskFileEntry[] };
-        }
-      }),
-    );
-    const map: Record<string, TaskFileEntry[]> = {};
-    for (const r of results) map[r.task.task_id] = r.files;
-    setTaskFileList(map);
-    setWorkspaces((prev) => {
-      const next = { ...prev };
-      for (const r of results) {
-        const names = new Set(r.files.map((f) => f.name));
-        const base = next[r.task.task_id] ?? makeWorkspace(r.task);
-        next[r.task.task_id] = {
-          ...base,
-          poscarPath: names.has('POSCAR') ? `${r.task.local_dir}/files/POSCAR` : null,
-          files: {
-            ...base.files,
-            INCAR: names.has('INCAR'),
-            POSCAR: names.has('POSCAR'),
-            KPOINTS: names.has('KPOINTS'),
-            POTCAR: names.has('POTCAR'),
-            CONTCAR: names.has('CONTCAR'),
-            WAVECAR: names.has('WAVECAR'),
-            'submit.sh': names.has('submit.sh'),
-          },
-        };
-      }
-      return next;
-    });
-  }, []);
-
-  /** 打开网站/刷新时后台更新集群节点状态（提交脚本页直接读取） */
   const loadClusterSnapshot = useCallback(async (refresh = false) => {
     setSnapshotLoading(true);
     try {
@@ -268,7 +229,13 @@ export default function Jobs() {
     }
   }, []);
 
-  /** 从后端重新加载项目与文件清单（创建任务/组后调用） */
+  useEffect(() => {
+    if (activeTab === 'submit' && !clusterSnapshot && !snapshotLoading) {
+      void loadClusterSnapshot();
+    }
+  }, [activeTab, clusterSnapshot, snapshotLoading, loadClusterSnapshot]);
+
+  /** 文件清单随当前选择加载，刷新项目不等待其他任务的目录。 */
   const refreshProjects = useCallback(async () => {
     const ps = await fetchProjects();
     setProjects(ps);
@@ -281,9 +248,8 @@ export default function Jobs() {
       }
       return ws;
     });
-    await scanAllLocalDirs(ps);
     return ps;
-  }, [scanAllLocalDirs]);
+  }, []);
 
   useEffect(() => {
     Promise.all([fetchProjects(), fetchTaskTypes()])
@@ -318,12 +284,10 @@ export default function Jobs() {
         setNebActiveTab(selection.nebActiveTab);
         setEleActiveTab(selection.eleActiveTab);
         setActiveTab(searchParams.get('tab') || selection.activeTab);
-        void scanAllLocalDirs(ps);
-        void loadClusterSnapshot(false);
       })
       .catch((err) => message.error(err instanceof Error ? err.message : '加载作业数据失败'))
       .finally(() => setLoading(false));
-  }, [message, scanAllLocalDirs, searchParams, loadClusterSnapshot]);
+  }, [message, searchParams]);
 
   const selectedProject =
     projects.find((p) => p.id === selectedProjectId) ?? null;
@@ -402,7 +366,30 @@ export default function Jobs() {
 
   useJobStructureRefresh(focusTasks.map((task) => task.task_id), inputStates, setInputStates);
 
-  /** 选中任务/结构/组时，自动读取本地目录中已有的 POSCAR / INCAR / KPOINTS */
+  // 列表接口每次都要读项目库。只查当前任务族，离开后不再回填旧清单。
+  useEffect(() => {
+    let disposed = false;
+    for (const task of focusTasks) {
+      void fetchTaskFiles(task.task_id).then(files => {
+        if (disposed) return;
+        setTaskFileList(prev => ({ ...prev, [task.task_id]: files }));
+        const names = new Set(files.map(f => f.name));
+        setWorkspaces(prev => {
+          const base = prev[task.task_id] ?? makeWorkspace(task);
+          return {
+            ...prev,
+            [task.task_id]: {
+              ...base,
+              poscarPath: names.has('POSCAR') ? `${task.local_dir}/files/POSCAR` : null,
+              files: Object.fromEntries(Object.keys(base.files).map(name => [name, names.has(name)])),
+            },
+          };
+        });
+      }).catch(() => { /* 清单失败时仍可使用独立加载的输入快照。 */ });
+    }
+    return () => { disposed = true; };
+  }, [focusTasks]);
+
   /** 读本地镜像文件；不存在或读取失败返回 null（不打扰用户） */
   const readLocalFile = async (taskId: string, name: string) => {
     try {
@@ -715,13 +702,13 @@ export default function Jobs() {
     setSelectedNebGroupKey(`g:${key}`);
   };
 
-  const openNewGroup = (projectId: string, kind: 'free_energy' | 'neb') => {
+  const openNewGroup = useCallback((projectId: string, kind: 'free_energy' | 'neb') => {
     setSelectedProjectId(projectId);
     setGroupWizardKind(kind);
     setGroupWizardOpen(true);
-  };
+  }, []);
 
-  const openNewTask = (projectId: string | null, type: TaskType = 'opt') => {
+  const openNewTask = useCallback((projectId: string | null, type: TaskType = 'opt') => {
     if (!projectId) {
       message.warning('请先选择项目');
       return;
@@ -730,7 +717,12 @@ export default function Jobs() {
     setNewTaskType(type);
     setSelectedTaskId(null);
     setNewTaskOpen(true);
-  };
+  }, [message]);
+
+  const openAddStructure = useCallback((projectId: string, groupId: string) => {
+    setSelectedProjectId(projectId);
+    setAddStructGroup(groupId);
+  }, []);
 
   const closeNewTask = () => {
     setNewTaskOpen(false);
@@ -1416,12 +1408,9 @@ export default function Jobs() {
                 onSelectTask={handleSelectTask}
                 onSelectStructure={handleSelectStructure}
                 onSelectGroup={handleSelectGroup}
-                onNewTask={(projectId, type) => openNewTask(projectId, type)}
-                onNewGroup={(projectId, kind) => openNewGroup(projectId, kind)}
-                onAddStructure={(projectId, groupId) => {
-                  setSelectedProjectId(projectId);
-                  setAddStructGroup(groupId);
-                }}
+                onNewTask={openNewTask}
+                onNewGroup={openNewGroup}
+                onAddStructure={openAddStructure}
               />
             )}
           </div>

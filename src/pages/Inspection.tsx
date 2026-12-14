@@ -1114,7 +1114,6 @@ export default function Inspection() {
         destroyOnClose
         styles={{ body: { maxHeight: 'calc(100vh - 220px)', overflowY: 'auto' } }}
       >
-        <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         {detailLoading ? (
           <Skeleton active paragraph={{ rows: 12 }} />
         ) : detailData ? (
@@ -1270,56 +1269,60 @@ export default function Inspection() {
                 defaultOpen
                 hint={`收起中：${detailData.force_history.length} 个离子步的能量与最大力曲线（数据随详情一起返回，展开即可看）`}
               >
-                <ForceHistoryCharts
-                  history={detailData.force_history}
-                  forceThreshold={detailData.force_thresholds?.max_force_threshold ?? null}
-                  forceThresholdSource={detailData.force_thresholds?.source ?? null}
-                />
+                <Suspense fallback={<Skeleton active paragraph={{ rows: 3 }} />}>
+                  <ForceHistoryCharts
+                    history={detailData.force_history}
+                    forceThreshold={detailData.force_thresholds?.max_force_threshold ?? null}
+                    forceThresholdSource={detailData.force_thresholds?.source ?? null}
+                  />
+                </Suspense>
               </LazySection>
             )}
 
             <div className="inspection-detail__section">
               <h3>{ANALYSIS_SECTION_TITLE[detailData.task_type] ?? '结构分析'}</h3>
-              {detailData.task_type === 'ele' ? (
-                // 电子结构：分析入口是**并列的一级标签页**（PDOS / Bader / COHP / 功函数），
-                // 标签页本身惰性挂载，所以这里不再套 LazySection
-                <EleAnalysisPanel detail={detailData} />
-              ) : detailData.task_type === 'neb' ? (
-                // NEB 专属分析：只走映像结构视图，**不要**落到 StructurePanel
-                // （StructurePanel 期望 opt 的 files/poscar/warnings 字段，NEB 载荷没有会白屏）
-                (detailData.analysis?.neb_images?.length ?? 0) > 0 ||
-                (detailData.neb_barrier?.images.length ?? 0) > 0 ? (
-                  <NebImageMasterDetail
+              <Suspense fallback={<Skeleton active paragraph={{ rows: 3 }} />}>
+                {detailData.task_type === 'ele' ? (
+                  // 电子结构：分析入口是**并列的一级标签页**（PDOS / Bader / COHP / 功函数），
+                  // 标签页本身惰性挂载，所以这里不再套 LazySection
+                  <EleAnalysisPanel detail={detailData} />
+                ) : detailData.task_type === 'neb' ? (
+                  // NEB 专属分析：只走映像结构视图，**不要**落到 StructurePanel
+                  // （StructurePanel 期望 opt 的 files/poscar/warnings 字段，NEB 载荷没有会白屏）
+                  (detailData.analysis?.neb_images?.length ?? 0) > 0 ||
+                  (detailData.neb_barrier?.images.length ?? 0) > 0 ? (
+                    <NebImageMasterDetail
+                      taskId={detailData.task_id}
+                      images={detailData.analysis?.neb_images ?? []}
+                      barrier={detailData.neb_barrier?.images}
+                      steps={detailData.analysis?.steps}
+                    />
+                  ) : (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description={
+                        detailData.analysis?.skipped ??
+                        '尚未同步 NEB 映像结构：需要巡检推进到 25 离子步桶后自动抓取各映像 CONTCAR'
+                      }
+                    />
+                  )
+                ) : detailData.analysis ? (
+                  <StructurePanel
                     taskId={detailData.task_id}
-                    images={detailData.analysis?.neb_images ?? []}
-                    barrier={detailData.neb_barrier?.images}
-                    steps={detailData.analysis?.steps}
+                    analysis={detailData.analysis}
+                    taskType={detailData.task_type}
+                    forceHistory={detailData.force_history}
+                    forceMax={detailData.force_max}
+                    forceRms={detailData.force_rms}
+                    forceConverged={detailData.force_converged}
                   />
                 ) : (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={
-                      detailData.analysis?.skipped ??
-                      '尚未同步 NEB 映像结构：需要巡检推进到 25 离子步桶后自动抓取各映像 CONTCAR'
-                    }
+                    description="该任务类型的专属分析尚未接入，当前仅展示基础数据"
                   />
-                )
-              ) : detailData.analysis ? (
-                <StructurePanel
-                  taskId={detailData.task_id}
-                  analysis={detailData.analysis}
-                  taskType={detailData.task_type}
-                  forceHistory={detailData.force_history}
-                  forceMax={detailData.force_max}
-                  forceRms={detailData.force_rms}
-                  forceConverged={detailData.force_converged}
-                />
-              ) : (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="该任务类型的专属分析尚未接入，当前仅展示基础数据"
-                />
-              )}
+                )}
+              </Suspense>
             </div>
 
             {detailData.diff_charge && (
@@ -1479,7 +1482,6 @@ export default function Inspection() {
         ) : (
           <Empty description="暂无详情数据" />
         )}
-        </Suspense>
       </Modal>
 
       <OutcarTailDialog

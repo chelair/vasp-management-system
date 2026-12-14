@@ -6,14 +6,16 @@ import AppLayout from './components/layout/AppLayout';
 import { useAuth } from './context/AuthContext';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import PageLoading from './components/common/PageLoading';
-const Automation = lazy(() => import('./pages/Automation'));
-const Dashboard = lazy(() => import('./pages/Dashboard'));
-const Inspection = lazy(() => import('./pages/Inspection'));
-const Jobs = lazy(() => import('./pages/Jobs'));
+import { pageLoaders } from './pageLoaders';
+
+const Automation = lazy(pageLoaders['/automation']);
+const Dashboard = lazy(pageLoaders['/']);
+const Inspection = lazy(pageLoaders['/inspection']);
+const Jobs = lazy(pageLoaders['/jobs']);
 const Login = lazy(() => import('./pages/Login'));
-const Report = lazy(() => import('./pages/Report'));
-const SSH = lazy(() => import('./pages/SSH'));
-const AI = lazy(() => import('./pages/AI'));
+const Report = lazy(pageLoaders['/report']);
+const SSH = lazy(pageLoaders['/ssh']);
+const AI = lazy(pageLoaders['/ai']);
 const Settings = lazy(() => import('./pages/Settings'));
 
 /** 受保护路由：未登录（或本地 token 失效）时跳登录页，并记住原地址 */

@@ -42,6 +42,10 @@ const connection = { id: 'model', name: 'fixture', model: 'fixture', base_url: '
       else if (url.pathname === '/api/deps') data = { dependencies: [] };
       else if (url.pathname === '/api/inspections') data = { results };
       else if (url.pathname === '/api/inspections/meta') data = { enabled: false, interval_hours: 2 };
+      else if (url.pathname.startsWith('/api/inspections/')) data = {
+        task_id: url.pathname.split('/').pop(), task_type: 'opt', status: 'running', errors: [],
+        last_energy: -12.34, force_history: [{ step: 1, energy: -12.34, max_force: 0.15 }],
+      };
       else if (url.pathname === '/api/ai/chat/connections') data = { items: [connection] };
       else if (url.pathname === '/api/ai/chat/targets') data = { items: projects };
       else if (url.pathname === '/api/ai/chat/conversations') data = { items: [conversation] };
@@ -95,6 +99,27 @@ const connection = { id: 'model', name: 'fixture', model: 'fixture', base_url: '
       assert.equal(seen.length, 95);
       await page.getByPlaceholder('搜索项目 / 任务 / 信息').fill('task094');
       assert.equal(await page.locator('.ant-table-row').count(), 7, 'search includes every page');
+    }
+    if (!baseline) {
+      // Slow chart code must not hide the rest of the inspection.
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/assets/ForceHistoryCharts-*.js', async route => {
+        await held; await route.continue();
+      });
+      const chart = page.waitForRequest(r => r.url().includes('/assets/ForceHistoryCharts-'));
+      await page.locator('.ant-table-row').first().getByRole('button', { name: /详.*情/ }).click();
+      await chart;
+      try {
+        await page.locator('.inspection-detail').getByText('-12.34000000').waitFor();
+        assert.equal(await page.locator('.analysis-charts').count(), 0);
+      } finally { release(); }
+      await page.locator('.analysis-charts').waitFor();
+      await page.locator('.ant-modal-close').click();
+      const aiModule = page.waitForResponse(r => r.url().includes('/assets/AI-'));
+      await page.locator('.sidebar').getByRole('link', { name: 'AI 工作台', exact: true }).hover();
+      await aiModule;
+      assert(!requests.some(r => r.path.startsWith('/api/ai/')), 'hover only loads code');
     }
     // Navigate through the real application; the shared layout should stay mounted.
     await page.locator('.sidebar').getByRole('link', { name: 'AI 工作台', exact: true }).click();

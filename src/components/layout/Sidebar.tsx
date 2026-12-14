@@ -12,10 +12,11 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from '@ant-design/icons';
+import { pageLoaders } from '../../pageLoaders';
 import BrandLogo from './BrandLogo';
 import { useAuth } from '../../context/AuthContext';
 
-const NAV_ITEMS = [
+const NAV_ITEMS: { to: keyof typeof pageLoaders; label: string; icon: React.ReactNode; end?: boolean }[] = [
   { to: '/', label: '总览', icon: <AppstoreOutlined />, end: true },
   { to: '/inspection', label: '巡检中心', icon: <SafetyCertificateOutlined /> },
   { to: '/jobs', label: '作业管理', icon: <FolderOpenOutlined /> },
@@ -33,12 +34,16 @@ interface Props {
 export default function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }: Props) {
   const { isAdmin } = useAuth();
   const tooltip = (label: string) => collapsed && !open ? label : undefined;
-  const navItem = (item: (typeof NAV_ITEMS)[number]) => <Tooltip key={item.to} title={tooltip(item.label)} placement="right" trigger={['hover', 'focus']}>
-    <NavLink to={item.to} end={item.end} aria-label={item.label} onClick={onNavigate}
-      className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+  const navItem = (item: (typeof NAV_ITEMS)[number]) => {
+    const preload = () => { void pageLoaders[item.to]().catch(() => {}); };
+    return <Tooltip key={item.to} title={tooltip(item.label)} placement="right" trigger={['hover', 'focus']}>
+      <NavLink onMouseEnter={preload} onFocus={preload} onTouchStart={preload}
+        to={item.to} end={item.end} aria-label={item.label} onClick={onNavigate}
+        className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
       <span className="nav-item__icon" aria-hidden="true">{item.icon}</span><span className="nav-item__label">{item.label}</span>
-    </NavLink>
-  </Tooltip>;
+      </NavLink>
+    </Tooltip>;
+  };
   return (
     <aside className={`sidebar${open ? ' open' : ''}${collapsed ? ' sidebar--collapsed' : ''}`} aria-label="总导航">
       <div className="sidebar__brand">

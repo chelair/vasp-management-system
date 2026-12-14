@@ -58,6 +58,14 @@ const assert = require('node:assert/strict');
       page.waitForResponse(r => r.url().includes('/api/jobs/nodes')),
       page.getByRole('tab', {name:'提交脚本',exact:true}).click(),
     ]);
+    assert(!calls.some(([,url]) => url === '/api/task-types'));
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/task-types')),
+      page.getByRole('button', {name:/新建子项/}).click(),
+    ]);
+    await page.getByRole('dialog').getByRole('button', {name:'创建子项'}).waitFor();
+    await page.getByRole('dialog').locator('.ant-modal-close').click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
     await select('C'); await selected('C');
     await page.getByRole('tab', { name: 'INCAR', exact: true }).click();
     await leave(); await back(); await selected('C');

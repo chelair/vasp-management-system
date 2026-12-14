@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import {
   fetchServerConfigs,
   fetchSshStatus,
+  type SshStatus,
   persistUICache,
   readUICache,
   syncServerConfigs,
@@ -22,6 +23,7 @@ import { formatDateTime } from '../utils/format';
 interface SSHContextValue {
   servers: ServerConfig[];
   loading: boolean;
+  backendStatus: SshStatus | null;
   /** 当前已连接的服务器（同一时间最多一个）；未连接时为 null */
   activeServer: ServerConfig | null;
   addServer: (cfg: ServerConfig) => void;
@@ -53,6 +55,7 @@ export function useSSH(): SSHContextValue {
 export function SSHProvider({ children }: { children: ReactNode }) {
   const [servers, setServers] = useState<ServerConfig[]>([]);
   const [loading, setLoading] = useState(true);
+  const [backendStatus, setBackendStatus] = useState<SshStatus | null>(null);
   const hydrated = useRef(false);
 
   useEffect(() => {
@@ -86,25 +89,30 @@ export function SSHProvider({ children }: { children: ReactNode }) {
     if (hydrated.current) persistUICache(servers);
   }, [servers]);
 
-  // 轮询后端常驻连接池状态：后台保活实测的延迟会实时回填到对应服务器
+  // 顶栏和连接设置共享一次查询。后台标签暂停，重新可见时立即更新。
   useEffect(() => {
     let alive = true;
+    let pending = false;
     const poll = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
       const status = await fetchSshStatus();
-      if (!alive || !status || !status.connected || !status.server) return;
-      if (status.latencyMs != null) {
-        setServers((prev) =>
-          prev.map((s) =>
-            s.id === status.server ? { ...s, latencyMs: status.latencyMs } : s,
-          ),
-        );
-      }
+      pending = false;
+      if (!alive) return;
+      setBackendStatus(status);
+      if (!status?.connected || !status.server || status.latencyMs == null) return;
+      setServers(prev => {
+        if (!prev.some(s => s.id === status.server && s.latencyMs !== status.latencyMs)) return prev;
+        return prev.map(s => s.id === status.server ? { ...s, latencyMs: status.latencyMs } : s);
+      });
     };
     void poll();
     const timer = window.setInterval(poll, 15000);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', poll);
     };
   }, []);
 
@@ -176,6 +184,7 @@ export function SSHProvider({ children }: { children: ReactNode }) {
       servers,
       loading,
       activeServer,
+      backendStatus,
       addServer,
       updateServer,
       removeServer,
@@ -186,6 +195,7 @@ export function SSHProvider({ children }: { children: ReactNode }) {
       servers,
       loading,
       activeServer,
+      backendStatus,
       addServer,
       updateServer,
       removeServer,

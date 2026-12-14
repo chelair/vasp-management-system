@@ -6,6 +6,7 @@ interface Props {
   open: boolean;
   project: Project | null;
   taskTypes: TaskTypeOption[];
+  loadingTypes: boolean;
   initialType?: TaskType;
   onCancel: () => void;
   onCreate: (payload: {
@@ -29,6 +30,7 @@ export default function NewTaskModal({
   open,
   project,
   taskTypes,
+  loadingTypes,
   initialType = 'opt',
   onCancel,
   onCreate,
@@ -75,6 +77,8 @@ export default function NewTaskModal({
     <Modal
       title={`新建子项 · ${project?.name ?? ''}`}
       open={open}
+      loading={loadingTypes}
+      okButtonProps={{ disabled: loadingTypes }}
       onCancel={() => {
         form.resetFields();
         setTaskType(initialType);

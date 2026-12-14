@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import tarfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,24 @@ class CheckRetentionTests(unittest.TestCase):
         return {"task_id": tid, "project_name": "project", "checked_at": f"2026-01-{day:02}T12:00:00",
                 "status": "running", "force_history": [], "force_max": None,
                 "remote_dir": f"/remote/{tid}", "current_output": {"latest_dir": f"con{day}"}, **values}
+
+    def test_concurrent_cache_misses_share_one_scan(self):
+        self.write("one", [self.record("a", 1)], 1)
+        start = threading.Barrier(6)
+
+        def read():
+            start.wait(timeout=5)
+            return store.merged_results()
+
+        with patch.object(store, "collect_results", wraps=store.collect_results) as scan:
+            with ThreadPoolExecutor(6) as pool:
+                results = [pool.submit(read) for _ in range(6)]
+                self.assertTrue(all("a" in result.result() for result in results))
+            self.assertEqual(scan.call_count, 1)
+            store.merged_results(force=True)
+            store.invalidate_cache()
+            store.merged_results()
+            self.assertEqual(scan.call_count, 3)
 
     def test_mixed_batches_retain_five_per_task_without_erasing_other_task(self):
         first = None

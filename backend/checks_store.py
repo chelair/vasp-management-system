@@ -289,21 +289,30 @@ _MERGED_CACHE: Dict[str, Any] = {"at": 0.0, "data": None}
 MERGED_CACHE_TTL = 30  # 秒
 
 
+def _cached_results():
+    if time.monotonic() - _MERGED_CACHE["at"] < MERGED_CACHE_TTL:
+        return _MERGED_CACHE["data"]
+    return None
+
+
 def merged_results(force: bool = False) -> Dict[str, Dict[str, Any]]:
-    """带短缓存的 `collect_results()`（默认 30s）。"""
-    now = time.time()
-    cached = _MERGED_CACHE.get("data")
-    if not force and cached is not None and now - float(_MERGED_CACHE.get("at") or 0) < MERGED_CACHE_TTL:
+    """缓存命中不等归档锁；同时过期的请求仅由第一个读盘。"""
+    cached = _cached_results()
+    if not force and cached is not None:
         return cached
-    data = collect_results()
-    _MERGED_CACHE["at"] = now
-    _MERGED_CACHE["data"] = data
-    return data
+    with _LOCK:
+        cached = _cached_results()
+        if not force and cached is not None:
+            return cached
+        data = collect_results()
+        _MERGED_CACHE.update(at=time.monotonic(), data=data)
+        return data
 
 
 def invalidate_cache() -> None:
     """作废巡检结果缓存（巡检归档后调用）。"""
-    _MERGED_CACHE["data"] = None
+    with _LOCK:
+        _MERGED_CACHE["data"] = None
 
 
 def task_check_summary(db: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:

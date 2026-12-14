@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -225,16 +226,25 @@ app.include_router(ai_router.router, prefix="/api")
 app.include_router(ai_chat_router.router, prefix="/api")
 
 
+class HashedAssets(StaticFiles):
+    """仅 Vite 哈希资源可长期复用，入口 HTML 和固定文件名的 3Dmol 仍需校验。"""
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 # 生产模式：同时托管前端 dist/（单端口部署）
 dist_dir = PROJECT_ROOT / "dist"
 if (dist_dir / "index.html").exists():
     assets_dir = dist_dir / "assets"
     if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+        app.mount("/assets", GZipMiddleware(HashedAssets(directory=assets_dir), compresslevel=3), name="assets")
     # 3Dmol 本地库（public/3dmol → dist/3dmol），不挂载会被 SPA 兜底当页面返回
     dmol_dir = dist_dir / "3dmol"
     if dmol_dir.exists():
-        app.mount("/3dmol", StaticFiles(directory=dmol_dir), name="3dmol")
+        app.mount("/3dmol", GZipMiddleware(StaticFiles(directory=dmol_dir), compresslevel=3), name="3dmol")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):

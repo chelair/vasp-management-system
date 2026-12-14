@@ -16,7 +16,7 @@ const http = require('node:http'), path = require('node:path'), assert = require
     const p = new URL(req.url, 'http://localhost').pathname;
     if (!p.startsWith('/api/')) {
       res.setHeader('Content-Type', p === '/app.js' ? 'text/javascript' : p === '/app.css' ? 'text/css' : 'text/html; charset=utf-8');
-      res.end(files[p] || '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><div id="root"></div><script>localStorage.setItem("vasp.auth.token","synthetic-ssh-ui");localStorage.setItem("vasp.nav.collapsed","true")</script><script src="/app.js"></script>'); return;
+      res.end(files[p] || '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><div id="root"></div><script>if(location.pathname!=="/login")localStorage.setItem("vasp.auth.token","synthetic-ssh-ui");localStorage.setItem("vasp.nav.collapsed","true")</script><script src="/app.js"></script>'); return;
     }
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : null;
@@ -52,6 +52,9 @@ const http = require('node:http'), path = require('node:path'), assert = require
   const writes = () => requests.filter(r => r.method !== 'GET');
   const dialog = () => page.getByRole('dialog');
   try {
+    await page.goto(base + '/login');
+    await page.waitForLoadState('networkidle');
+    assert(!requests.some(r => r.p.startsWith('/api/ssh/')), 'login page does not poll SSH');
     await page.goto(base + '/ssh'); await page.locator('.ssh-connection-heading h2').getByText('server1', { exact: true }).waitFor();
     assert.equal(await page.getByText('演示模式说明', { exact: true }).count(), 0);
     await page.getByRole('button', { name: /设为当前服务器/ }).click();

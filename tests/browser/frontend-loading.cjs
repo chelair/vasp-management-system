@@ -40,6 +40,10 @@ const connection = { id: 'model', name: 'fixture', model: 'fixture', base_url: '
       else if (url.pathname === '/api/ssh/config') data = { servers: [] };
       else if (url.pathname === '/api/ssh/status') data = { connected: false };
       else if (url.pathname === '/api/deps') data = { dependencies: [] };
+      else if (url.pathname === '/api/projects') data = { projects };
+      else if (url.pathname === '/api/reports/project/list') data = { reports: [] };
+      else if (url.pathname.startsWith('/api/reports/assistant/')) data = { conversation: null, drafts: [] };
+      else if (url.pathname.startsWith('/api/reports/blocks/')) data = { candidates: [], items: [] };
       else if (url.pathname === '/api/inspections') data = { results };
       else if (url.pathname === '/api/inspections/meta') data = { enabled: false, interval_hours: 2 };
       else if (url.pathname.startsWith('/api/inspections/')) data = {
@@ -78,6 +82,7 @@ const connection = { id: 'model', name: 'fixture', model: 'fixture', base_url: '
     metrics.inspection_rows_ready_ms = Date.now() - start;
     metrics.inspection_rendered_rows = await page.locator('.ant-table-row').count();
     await page.waitForLoadState('networkidle');
+    if (!baseline) assert.equal(requests.filter(r => r.path === '/api/ssh/status').length, 1);
     const resources = await page.evaluate(() => performance.getEntriesByType('resource').filter(r => /\/(assets|3dmol)\//.test(r.name)).map(r => ({ path: new URL(r.name).pathname, bytes: r.decodedBodySize })));
     metrics.inspection_asset_bytes = resources.reduce((sum, resource) => sum + resource.bytes, 0);
     metrics.inspection_3d_requests = requests.filter(r => r.path.includes('/3dmol/')).length;
@@ -122,8 +127,16 @@ const connection = { id: 'model', name: 'fixture', model: 'fixture', base_url: '
       assert(!requests.some(r => r.path.startsWith('/api/ai/')), 'hover only loads code');
     }
     // Navigate through the real application; the shared layout should stay mounted.
+    let releaseModels;
+    const modelsReady = new Promise(resolve => { releaseModels = resolve; });
+    if (!baseline) await page.route('**/api/ai/chat/connections', async route => {
+      await modelsReady; await route.continue();
+    });
     await page.locator('.sidebar').getByRole('link', { name: 'AI 工作台', exact: true }).click();
-    await page.locator('.ai-session').click();
+    try {
+      await page.locator('.ai-session').click();
+      assert.equal(await page.getByText('先配置模型接口，再开始对话').count(), 0);
+    } finally { releaseModels(); }
     await page.locator('.ai-message--assistant').last().waitFor();
     await page.waitForLoadState('networkidle');
     metrics.ai_context_requests_before_open = requests.filter(r => r.path.endsWith('/context')).length;
@@ -148,6 +161,16 @@ const connection = { id: 'model', name: 'fixture', model: 'fixture', base_url: '
     await page.locator('.ai-context-drawer .ant-drawer-close').click();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (!baseline) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(origin + '/report');
+      const compose = page.getByRole('button', {name:'专题报告', exact:true});
+      await compose.waitFor();
+      assert(!requests.some(r => /assets\/(ReportCompositionEditor|ScientificPropertiesPanel|ProjectExportDialog|SourceCheckDialog)-/.test(r.path)));
+      await compose.click();
+      await page.getByText('Project0 · 专题报告', {exact:true}).waitFor();
+      assert(requests.some(r => r.path.includes('/assets/ReportCompositionEditor-')));
+    }
     assert.deepEqual(requests.filter(r => r.method !== 'GET'), []);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ baseline, ...metrics }, null, 2));

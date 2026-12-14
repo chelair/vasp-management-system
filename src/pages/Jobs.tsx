@@ -131,7 +131,7 @@ export default function Jobs() {
   const { message, modal } = App.useApp();
   const [searchParams] = useSearchParams();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [taskTypes, setTaskTypes] = useState<TaskTypeOption[]>([]);
+  const [taskTypes, setTaskTypes] = useState<TaskTypeOption[] | null>(null);
   const [workspaces, setWorkspaces] = useState<Record<string, JobWorkspace>>({});
   const [taskFileList, setTaskFileList] = useState<Record<string, TaskFileEntry[]>>({});
   const [loadedDisk, setLoadedDisk] = useState<Record<string, boolean>>({});
@@ -252,10 +252,13 @@ export default function Jobs() {
   }, []);
 
   useEffect(() => {
-    Promise.all([fetchProjects(), fetchTaskTypes()])
-      .then(([ps, tts]) => {
+    if (newTaskOpen && !taskTypes) void fetchTaskTypes().then(setTaskTypes);
+  }, [newTaskOpen, taskTypes]);
+
+  useEffect(() => {
+    fetchProjects()
+      .then(ps => {
         setProjects(ps);
-        setTaskTypes(tts);
         setWorkspaces((prev) => {
           const ws: Record<string, JobWorkspace> = {};
           for (const p of ps) {
@@ -1529,7 +1532,8 @@ export default function Jobs() {
         key={newTaskType}
         open={newTaskOpen}
         project={selectedProject}
-        taskTypes={taskTypes}
+        taskTypes={taskTypes ?? []}
+        loadingTypes={taskTypes === null}
         initialType={newTaskType}
         onCancel={closeNewTask}
         onCreate={handleCreateTask}

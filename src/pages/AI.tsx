@@ -44,6 +44,7 @@ export default function AI() {
   const [draft, setDraft] = useState('');
   const drafts = useRef<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [connectionsReady, setConnectionsReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -88,9 +89,12 @@ export default function AI() {
   }, [reloadList]);
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([listAIConnections(), listAITargets(), listAIConversations()]).then(([a, b, c]) => {
-      if (!cancelled) { setConnections(a.items); setTargets(b.items); setConversations(c.items); }
-    }).catch((e) => { if (!cancelled) setError(errorText(e)); }).finally(() => { if (!cancelled) setLoading(false); });
+    const failed = (e: unknown) => { if (!cancelled) setError(errorText(e)); };
+    void listAIConnections().then(result => {
+      if (!cancelled) { setConnections(result.items); setConnectionsReady(true); }
+    }).catch(failed);
+    void listAITargets().then(result => { if (!cancelled) setTargets(result.items); }).catch(failed);
+    void listAIConversations().then(result => { if (!cancelled) setConversations(result.items); }).catch(failed);
     return () => { cancelled = true; };
   }, []);
 
@@ -280,7 +284,7 @@ export default function AI() {
             </>}
           </div>
         </header>
-        {!connections.length && !loading && <Alert className="ai-chat-notice" type="info" showIcon message="先配置模型接口，再开始对话" action={<Button size="small" onClick={() => setSettingsOpen(true)}>配置连接</Button>} />}
+        {connectionsReady && !connections.length && !loading && <Alert className="ai-chat-notice" type="info" showIcon message="先配置模型接口，再开始对话" action={<Button size="small" onClick={() => setSettingsOpen(true)}>配置连接</Button>} />}
         {error && <Alert className="ai-chat-notice" type="warning" closable onClose={() => setError('')} message={error} action={active ? <Button size="small" onClick={() => setStreamRevision((n) => n + 1)}>重新连接</Button> : undefined} />}
         {detail ? <>
           <div className="ai-messages" ref={messagesRef} onScroll={() => {

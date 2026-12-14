@@ -3,6 +3,7 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, useLocation as useLocationRaw } from 'react-router-dom';
 import { Spin } from 'antd';
 import AppLayout from './components/layout/AppLayout';
+import { SSHProvider } from './context/SSHContext';
 import { useAuth } from './context/AuthContext';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import PageLoading from './components/common/PageLoading';
@@ -59,7 +60,7 @@ export default function App() {
         <Route
           element={
             <RequireAuth>
-              <AppLayout />
+              <SSHProvider><AppLayout /></SSHProvider>
             </RequireAuth>
           }
         >

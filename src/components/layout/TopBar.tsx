@@ -1,12 +1,9 @@
-import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { App, Button, Dropdown, Tooltip } from 'antd';
 import { ClockCircleOutlined, LogoutOutlined, MenuOutlined, SettingOutlined, UserOutlined } from '@ant-design/icons';
 import { useClock } from '../../hooks/useClock';
 import { useSSH } from '../../context/SSHContext';
 import { useAuth } from '../../context/AuthContext';
-import { fetchSshStatus } from '../../api/ssh';
-import type { SshStatus } from '../../api/ssh';
 import { useAppearance } from '../../context/AppearanceContext';
 
 /** 角色展示名（第 5 步：顶栏显示用户名 + 角色） */
@@ -32,27 +29,11 @@ export default function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
   const { appearance } = useAppearance();
   const clock = useClock();
   const navigate = useNavigate();
-  const { activeServer } = useSSH();
+  const { activeServer, backendStatus } = useSSH();
   const { user, isAdmin, logout } = useAuth();
   const roleLabel = ROLE_LABELS[String(user?.role ?? '')] ?? String(user?.role ?? '');
   const { modal } = App.useApp();
-  const [backendStatus, setBackendStatus] = useState<SshStatus | null>(null);
   const title = TITLES[location.pathname] ?? 'VASP 计算项目管理系统';
-
-  // 轮询后端常驻连接池状态（真实 SSH 连接），后端不可用时回退 UI 状态
-  useEffect(() => {
-    let alive = true;
-    const poll = async () => {
-      const status = await fetchSshStatus();
-      if (alive) setBackendStatus(status);
-    };
-    void poll();
-    const timer = window.setInterval(poll, 15000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, []);
 
   const connected = backendStatus
     ? backendStatus.connected || !!activeServer

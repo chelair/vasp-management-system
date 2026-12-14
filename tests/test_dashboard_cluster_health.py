@@ -16,6 +16,15 @@ import dashboard
 
 
 class DashboardClusterHealthTests(unittest.TestCase):
+    def test_overview_reads_visible_projects_once_without_sharing_results(self):
+        db = {"projects": [{"name": name, "tasks": []} for name in ("A", "B")]}
+        with patch.object(dashboard, "load_db", return_value=db) as load:
+            for name in ("A", "B"):
+                view = dashboard.build_overview("mock", project_names={name}, include_cluster=False)
+                self.assertEqual(view["stats"]["projects"], 1)
+                self.assertIn(name, view["projectProgress"][0].values())
+            self.assertEqual(load.call_count, 2)
+
     def test_queue_list_and_totals_match_jobs_scope_and_order(self):
         names = ['normal_2week', 'ocean_530_1day', 'ocean6226R_1day', 'normal_1day_new', 'charge']
         groups = [{'queue': name, 'prefix': f'n{i}', 'start': 1, 'end': 1} for i, name in enumerate(names)]

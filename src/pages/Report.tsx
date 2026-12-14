@@ -1,5 +1,5 @@
 import ReportLayoutEditor, { type LayoutHandle } from '../components/reports/ReportLayoutEditor';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AnimatedCollapse from '../components/common/AnimatedCollapse';
 import {
   App,
@@ -40,12 +40,8 @@ import EnergyForceCharts, { type EnergyForcePoint } from '../components/common/E
 
 import { getToken } from '../api/client';
 import PageHeader from '../components/common/PageHeader';
-import ProjectExportDialog from '../components/projects/ProjectExportDialog';
-import SourceCheckDialog from '../components/projects/SourceCheckDialog';
 import '../components/projects/ProjectDelivery.css';
 import ReportNoteDialog from '../components/reports/ReportNoteDialog';
-import ReportCompositionEditor from '../components/reports/ReportCompositionEditor';
-import ScientificPropertiesPanel from '../components/reports/ScientificPropertiesPanel';
 import ImageLightbox from '../components/reports/ImageLightbox';
 import ReportNotePanel from '../components/reports/ReportNotePanel';
 import { ReportAIProvider } from '../components/reports/ReportAIContext';
@@ -162,6 +158,11 @@ function markFollowingImagesPrintOnly(anchor: HTMLElement, ready: boolean): void
  * SVG 图表；本页负责：按项目生成 / 列表 / 渲染 Markdown / 查看结构化数据 /
  * 按章节范围导出 HTML 与 PDF（浏览器打印）/ 下载 Markdown 与 JSON。
  */
+const ScientificPropertiesPanel = lazy(() => import('../components/reports/ScientificPropertiesPanel'));
+const ReportCompositionEditor = lazy(() => import('../components/reports/ReportCompositionEditor'));
+const ProjectExportDialog = lazy(() => import('../components/projects/ProjectExportDialog'));
+const SourceCheckDialog = lazy(() => import('../components/projects/SourceCheckDialog'));
+
 export default function Report() {
   const { message } = App.useApp();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -957,9 +958,11 @@ export default function Report() {
       enabled={aiNotesEnabled}
       connectionId={reportAIConnection} onConnectionChange={setReportAIConnection}>
     <PageTransition>
-      {propertiesOpen && selectedProject && <ScientificPropertiesPanel key={selectedProject} projectRef={selectedProject} projects={projects} onClose={() => setPropertiesOpen(false)}/>}
-      {compositionOpen && selectedProject && <ReportCompositionEditor key={selectedProject} projectRef={selectedProject}
-        projectName={projects.find(p => p.id === selectedProject)?.name || selectedProject} legacyHidden={detail?.meta.project_id === selectedProject ? hidden : []} onClose={() => setCompositionOpen(false)}/>}
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 1 }} />}>
+        {propertiesOpen && selectedProject && <ScientificPropertiesPanel key={selectedProject} projectRef={selectedProject} projects={projects} onClose={() => setPropertiesOpen(false)}/>}
+        {compositionOpen && selectedProject && <ReportCompositionEditor key={selectedProject} projectRef={selectedProject}
+          projectName={projects.find(p => p.id === selectedProject)?.name || selectedProject} legacyHidden={detail?.meta.project_id === selectedProject ? hidden : []} onClose={() => setCompositionOpen(false)}/>}
+      </Suspense>
       <PageHeader
         title="项目交付"
         subtitle="集中整理计算文件、分析结果与科研报告。"
@@ -1033,9 +1036,10 @@ export default function Report() {
           <Button icon={<FolderOpenOutlined />} disabled={!currentProject} onClick={() => setFilesOpen(true)}>预览与下载</Button>
         </div>
       </section>
-      {filesOpen && currentProject && <ProjectExportDialog key={currentProject.id} project={currentProject} reports={reports} onClose={() => setFilesOpen(false)} />}
-      {sourceCheckOpen && currentProject && <SourceCheckDialog key={currentProject.id} project={currentProject} onClose={() => setSourceCheckOpen(false)} />}
-
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 1 }} />}>
+        {filesOpen && currentProject && <ProjectExportDialog key={currentProject.id} project={currentProject} reports={reports} onClose={() => setFilesOpen(false)} />}
+        {sourceCheckOpen && currentProject && <SourceCheckDialog key={currentProject.id} project={currentProject} onClose={() => setSourceCheckOpen(false)} />}
+      </Suspense>
       <div className="delivery-report-heading">
         <div><h2>科研报告</h2><p>查看、批注与编辑报告，整理后导出。</p></div>
         <div className="report-actions">

@@ -797,8 +797,12 @@ def build_overview(
     避免集群查询卡住时整页一直转圈。
     """
     snapshot = cluster_snapshot(server_name, refresh=refresh) if include_cluster else {}
-    local = local_bundle(refresh=refresh, project_names=project_names)
     db = _visible_db(project_names)
+    # 带可见范围的聚合本来就要现算，和任务明细使用同一份已过滤项目库。
+    local = (
+        _build_local_bundle(db, datetime.now().strftime("%Y-%m"), time.time())
+        if project_names is not None else local_bundle(refresh=refresh)
+    )
     risks = local["riskAlerts"]
     completed = local["completed"]
     base = local["stats"]

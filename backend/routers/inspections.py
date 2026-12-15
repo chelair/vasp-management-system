@@ -284,7 +284,7 @@ def _run_nebef(server: str, remote_dir: str):
     r = ssh.run_remote(
         server,
         f"bash -c '{cmd}'",
-        timeout=120,
+        timeout=120, lane="inspection",
     )
     images = []
     for line in (r.get("stdout", "") or "").splitlines():

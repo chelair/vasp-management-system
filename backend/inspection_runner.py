@@ -226,7 +226,7 @@ def _run_server_batch(
         result = ssh.run_remote(
             server,
             f"python3 {batch_path} {remote_input} {remote_output}",
-            timeout=120,
+            timeout=120, lane="inspection",
         )
         if result["exit_code"] != 0:
             raise RuntimeError(
@@ -392,7 +392,7 @@ def _sync_neb_image_structures(
         "done",
         ('[ ! -s "$BASE/result" ] || echo "@@@OUTPUT:result"' if include_outputs else ':'),
     ])
-    result = ssh.run_remote(server, script, timeout=120)
+    result = ssh.run_remote(server, script, timeout=120, lane="inspection")
     if result.get("exit_code") != 0 or not result.get("stdout"):
         raise RuntimeError((result.get("stderr") or "远端读取 NEB 文件失败").strip()[:200])
 

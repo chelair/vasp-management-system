@@ -402,7 +402,7 @@ def _run_script(server: str, remote_dir: str) -> Dict[str, Any]:
         f'--dir . --out "{REMOTE_JSON_NAME}" --quiet'
     )
     started = time.time()
-    result = ssh.run_remote(server, cmd, timeout=1800)
+    result = ssh.run_remote(server, cmd, timeout=1800, lane="analysis")
     raw = f"{result.get('stdout', '')}\n{result.get('stderr', '')}".strip()
     done = next((line for line in raw.splitlines() if line.startswith("@@@DONE")), "")
     ok = bool(done) and int(result.get("exit_code") or 0) == 0

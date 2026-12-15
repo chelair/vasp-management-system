@@ -124,7 +124,7 @@ def compute_g_correction(
     result = ssh.run_remote(
         server,
         f'bash -c \'cd "{remote_dir}" && printf "501\\n{temperature}\\n" | vaspkit\'',
-        timeout=180,
+        timeout=180, dedicated=True,
     )
     raw = f"{result.get('stdout', '')}\n{result.get('stderr', '')}".strip()
     m = re.search(

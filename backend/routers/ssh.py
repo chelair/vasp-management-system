@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from config import CONFIG_DIR, load_servers
 from envelope import fail, ok
 import permissions
-from ssh import _acquire_client, _mock_enabled, get_pool_status, run_remote
+from ssh import _mock_enabled, get_pool_status, ping
 
 router = APIRouter(prefix="/ssh", tags=["ssh"])
 
@@ -53,8 +53,6 @@ def ssh_test(payload: dict = Body(default={})):
     该延迟反映「一条远程命令的完整往返」耗时（含远端 shell 启动与网络传输），
     会随登录节点负载波动，而不是纯 TCP 握手延迟。
     """
-    import time
-
     try:
         servers = load_servers()
     except permissions.PermissionDenied:
@@ -79,15 +77,7 @@ def ssh_test(payload: dict = Body(default={})):
             },
         )
     try:
-        # 先确保常驻连接建立（含断线重连），再实测一条命令往返耗时
-        _acquire_client(name)
-        start = time.perf_counter()
-        r = run_remote(name, "echo ok", timeout=30)
-        latency_ms = round((time.perf_counter() - start) * 1000)
-        if r.get("exit_code") != 0:
-            raise RuntimeError(
-                (r.get("stderr") or r.get("stdout") or "").strip() or "命令执行失败"
-            )
+        latency_ms = ping(name)
     except permissions.PermissionDenied:
         raise  # 越权 403：交给全局异常处理器，不要被本地 except 吞掉
     except Exception as e:

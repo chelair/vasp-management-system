@@ -4,13 +4,13 @@
 默认 data/mock_remote）：远程路径按原样映射到模拟根目录下的本地文件，
 `python3 <script> <in> <out>` 命令改为本地 Python 执行，便于离线测试巡检流程。
 
-连接池：同一服务器复用一条常驻 SSH 连接（exec_command 串行化，避免并发冲突），
-每 30 秒发送 Paramiko 传输层保活包，后台每 60 秒再做一次应用层保活
-（echo ok 实测往返延迟，写入连接池状态供前端展示），空闲 5 分钟自动回收，
-连接断开后下次调用自动重连。
+每台服务器按交互、巡检、分析、传输分别按需复用连接，同类操作串行。
+仅交互连接做应用层保活，其他连接空闲 5 分钟回收。大文件和显式专用命令仍单开。
 """
 
 import os
+import logging
+from contextlib import contextmanager
 import base64
 import re
 import shutil
@@ -20,7 +20,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional, Tuple
 
 from config import DATA_DIR, load_servers
 
@@ -33,14 +33,16 @@ DEDICATED_TRANSFER_DEFAULT_MB = 32
 # ---------- 常驻连接池 ----------
 
 _ssh_lock = threading.RLock()
-_ssh_clients: Dict[str, Dict[str, Any]] = {}
-_ssh_exec_locks: Dict[str, threading.Lock] = {}
+_Key = Tuple[str, str]
+_CommandLane = Literal["interactive", "inspection", "analysis"]
+_log = logging.getLogger(__name__)
+_ssh_clients: Dict[_Key, Dict[str, Any]] = {}
+_ssh_exec_locks: Dict[_Key, threading.Lock] = {}
 _pruner_started = False
 
 IDLE_TIMEOUT_SECONDS = 300
 KEEPALIVE_SECONDS = 30
 KEEPALIVE_PING_SECONDS = 60  # 应用层保活间隔（echo ok 实测延迟）
-PRUNE_INTERVAL_SECONDS = 60
 CONNECT_RETRIES = 3
 CONNECT_RETRY_DELAY = 2.0  # 秒，按尝试次数递增（2s / 4s）
 
@@ -193,6 +195,7 @@ def _get_client(server_name: str):
         username=cfg["user"],
         timeout=10,
         banner_timeout=10,
+        auth_timeout=30,
     )
     if cfg.get("password"):
         connect_kwargs["password"] = str(cfg["password"])
@@ -219,9 +222,9 @@ def _get_client(server_name: str):
     raise last_err
 
 
-def _exec_lock(server_name: str) -> threading.Lock:
+def _exec_lock(key: _Key) -> threading.Lock:
     with _ssh_lock:
-        return _ssh_exec_locks.setdefault(server_name, threading.Lock())
+        return _ssh_exec_locks.setdefault(key, threading.Lock())
 
 
 def _client_active(client) -> bool:
@@ -229,91 +232,101 @@ def _client_active(client) -> bool:
     return bool(transport and transport.is_active())
 
 
-def _acquire_client(server_name: str):
-    """获取常驻连接；不存在或已断开时自动新建。"""
+def _drop_client(key: _Key) -> None:
     with _ssh_lock:
-        entry = _ssh_clients.get(server_name)
-        if entry and _client_active(entry["client"]):
-            entry["last_used"] = time.time()
-            return entry["client"]
-        if entry:
-            try:
-                entry["client"].close()
-            except Exception:
-                pass
-            _ssh_clients.pop(server_name, None)
-    client = _get_client(server_name)
-    try:
-        transport = client.get_transport()
-        if transport:
-            transport.set_keepalive(KEEPALIVE_SECONDS)
-    except Exception:
-        pass
-    with _ssh_lock:
-        _ssh_clients[server_name] = {"client": client, "last_used": time.time()}
-    return client
-
-
-def _drop_client(server_name: str) -> None:
-    with _ssh_lock:
-        entry = _ssh_clients.pop(server_name, None)
+        entry = _ssh_clients.pop(key, None)
     if entry:
         try:
             entry["client"].close()
         except Exception:
-            pass
+            _log.warning("SSH 连接清理失败 server=%s lane=%s", *key)
+
+
+@contextmanager
+def _connection(server: str, lane: str, timeout: float, *, skip_busy=False):
+    """全局锁只保护池数据，执行锁从建立连接一直持有到本次操作结束。"""
+    key = (server, lane)
+    lock = _exec_lock(key)
+    start = time.monotonic()
+    if not lock.acquire(timeout=0 if skip_busy else timeout):
+        if skip_busy:
+            yield None
+            return
+        raise TimeoutError(f"等待 {lane} SSH 连接超时，尚未执行远端操作")
+    acquired = time.monotonic()
+    try:
+        with _ssh_lock:
+            entry = _ssh_clients.get(key)
+        if not entry or not _client_active(entry["client"]):
+            _drop_client(key)
+            client = _get_client(server)
+            try:
+                client.get_transport().set_keepalive(KEEPALIVE_SECONDS)
+            except Exception:
+                client.close()
+                raise
+            entry = {"client": client, "last_used": time.time()}
+            with _ssh_lock:
+                _ssh_clients[key] = entry
+        try:
+            yield entry
+        except Exception:
+            _drop_client(key)
+            raise
+        with _ssh_lock:
+            entry["last_used"] = time.time()
+    finally:
+        lock.release()
+        wait = acquired - start
+        elapsed = time.monotonic() - acquired
+        if wait >= 1 or elapsed >= 10:
+            _log.warning("SSH server=%s lane=%s wait=%.2fs occupied=%.2fs",
+                         server, lane, wait, elapsed)
 
 
 def _prune_idle_clients() -> None:
-    now = time.time()
     with _ssh_lock:
-        stale = [
-            name
-            for name, entry in _ssh_clients.items()
-            if now - entry["last_used"] > IDLE_TIMEOUT_SECONDS
-        ]
-    for name in stale:
-        _drop_client(name)
+        keys = list(_ssh_clients)
+    for key in keys:
+        lock = _exec_lock(key)
+        if not lock.acquire(blocking=False):
+            continue
+        try:
+            with _ssh_lock:
+                entry = _ssh_clients.get(key)
+            if entry and time.time() - entry["last_used"] > IDLE_TIMEOUT_SECONDS:
+                _drop_client(key)
+        finally:
+            lock.release()
 
 
-def _ping(server_name: str) -> float:
-    """应用层保活：实测一条 echo 命令往返延迟（毫秒）并写入连接池条目。
-
-    连接异常时抛出（run_remote 已负责丢弃失效连接），调用方按需再清理。
-    """
-    start = time.perf_counter()
-    r = run_remote(server_name, "echo ok", timeout=30)
-    latency_ms = round((time.perf_counter() - start) * 1000)
-    if r.get("exit_code") != 0:
-        raise RuntimeError(
-            (r.get("stderr") or r.get("stdout") or "").strip() or "保活命令执行失败"
-        )
-    with _ssh_lock:
-        entry = _ssh_clients.get(server_name)
-        if entry:
-            entry["latency_ms"] = latency_ms
-            entry["latency_at"] = time.time()
-    return latency_ms
+def ping(server_name: str, *, skip_busy=False) -> Optional[int]:
+    """心跳不排队，手动测试等待连接就绪后才开始计时。"""
+    ensure_pruner()
+    with _connection(server_name, "interactive", 30, skip_busy=skip_busy) as entry:
+        if entry is None:
+            return None
+        start = time.perf_counter()
+        result = _execute(entry["client"], "echo ok", 30)
+        latency = round((time.perf_counter() - start) * 1000)
+        if result["exit_code"] != 0:
+            raise RuntimeError(result["stderr"] or result["stdout"] or "SSH 测试失败")
+        with _ssh_lock:
+            entry.update(latency_ms=latency, latency_at=time.time())
+        return latency
 
 
 def _background_loop() -> None:
-    """后台维护循环：定时应用层保活（顺带实测延迟）+ 空闲连接回收。"""
     while True:
         time.sleep(KEEPALIVE_PING_SECONDS)
-        try:
-            with _ssh_lock:
-                names = list(_ssh_clients.keys())
-            for name in names:
-                try:
-                    _ping(name)
-                except Exception:  # noqa: BLE001 - 单次保活失败不中断循环
-                    _drop_client(name)
-        except Exception:  # noqa: BLE001 - 保活轮次异常不中断循环
-            pass
-        try:
-            _prune_idle_clients()
-        except Exception:
-            pass
+        with _ssh_lock:
+            names = [server for server, lane in _ssh_clients if lane == "interactive"]
+        for name in names:
+            try:
+                ping(name, skip_busy=True)
+            except Exception:
+                _log.warning("SSH 心跳失败 server=%s", name)
+        _prune_idle_clients()
 
 
 def ensure_pruner() -> None:
@@ -331,12 +344,7 @@ def warmup_connection(server_name: str) -> None:
     if _mock_enabled():
         return
     try:
-        _acquire_client(server_name)
-        ensure_pruner()
-        try:
-            _ping(server_name)
-        except Exception:  # noqa: BLE001 - 首次保活失败不阻塞，后台循环会重试
-            pass
+        ping(server_name)
         print(f"[ssh] 常驻连接已建立：{server_name}")
     except Exception as e:  # noqa: BLE001 - 启动预热失败不阻塞系统
         print(f"[ssh] 预热连接失败 {server_name}：{e}")
@@ -361,7 +369,9 @@ def get_pool_status() -> Dict[str, Any]:
         }
     with _ssh_lock:
         entries = list(_ssh_clients.items())
-    for name, entry in entries:
+    # 优先展示可交互连接，后台连接仍可作为在线状态的依据。
+    entries.sort(key=lambda item: item[0][1] != "interactive")
+    for (name, _lane), entry in entries:
         if _client_active(entry["client"]):
             last_used = entry.get("last_used")
             cfg = load_servers().get(name, {})
@@ -399,65 +409,80 @@ def get_pool_status() -> Dict[str, Any]:
     }
 
 
-def _run_remote_dedicated(
-    server_name: str, command: str, timeout: int
-) -> Dict[str, object]:
-    """在**一次性专用连接**上跑命令（用完即关）。
+@contextmanager
+def _deadline(client, timeout):
+    # Paramiko 的 exec 请求确认和退出状态等待没有总超时。超时只关闭本次独占的连接。
+    expired = threading.Event()
 
-    给"长命令"用（差分电荷的 chgsum.pl / chgdiff.pl 要跑几分钟）：常驻池是
-    "一条连接 + 串行锁"，长命令占着锁会让同一服务器上其它功能（巡检 / bjobs /
-    提交）全部排队。专用连接不进池、不参与空闲回收。
-    """
-    client = _get_client(server_name)
+    def abort():
+        expired.set()
+        client.close()
+
+    timer = threading.Timer(timeout, abort)
+    timer.daemon = True
+    timer.start()
     try:
-        _stdin, stdout, stderr = client.exec_command(command.encode("utf-8"), timeout=timeout)
-        exit_code = stdout.channel.recv_exit_status()
-        out = stdout.read().decode("utf-8", errors="replace")
-        err = stderr.read().decode("utf-8", errors="replace")
-        return {"stdout": out, "stderr": err, "exit_code": exit_code}
+        yield
     finally:
+        timer.cancel()
+        timer.join()
+        if expired.is_set():
+            raise TimeoutError(f"SSH 操作超过 {timeout} 秒，远端结果待核对")
+
+
+def _execute(client, command: str, timeout: int) -> Dict[str, Any]:
+    with _deadline(client, timeout):
+        _stdin, stdout, _stderr = client.exec_command(command.encode("utf-8"), timeout=timeout)
+        channel = stdout.channel
+        out, err = bytearray(), bytearray()
         try:
-            client.close()
-        except Exception:  # noqa: BLE001 - 关闭失败无伤
-            pass
+            # 两条流共享窗口。先等退出码或单独读完一条流都会卡住大输出。
+            while True:
+                if channel.recv_ready():
+                    out.extend(channel.recv(65536))
+                if channel.recv_stderr_ready():
+                    err.extend(channel.recv_stderr(65536))
+                if channel.recv_ready() or channel.recv_stderr_ready():
+                    continue
+                if channel.closed or (channel.eof_received and channel.exit_status_ready()):
+                    # EOF 可能在上次检查就绪状态后才到达。
+                    if not channel.recv_ready() and not channel.recv_stderr_ready():
+                        break
+                time.sleep(0.01)
+            code = channel.recv_exit_status()
+            return {"stdout": out.decode("utf-8", "replace"),
+                    "stderr": err.decode("utf-8", "replace"), "exit_code": code}
+        finally:
+            channel.close()
 
 
 def run_remote(
-    server_name: str, command: str, timeout: int = 30, dedicated: bool = False
+    server_name: str, command: str, timeout: int = 30, dedicated: bool = False,
+    *, lane: _CommandLane = "interactive",
 ) -> Dict[str, object]:
-    """在指定服务器执行命令，返回 {stdout, stderr, exit_code}。
-
-    使用常驻连接池执行：复用连接避免重复握手，连接异常时自动断开并抛出，
-    下次调用会重新建立连接。`dedicated=True` 改用一次性专用连接（长命令用，
-    见 `_run_remote_dedicated`），不占池锁。
-    """
+    """默认交互连接，巡检和分析单独排队。既有 dedicated 命令仍用一次性连接。"""
     if _mock_enabled():
         return _mock_run(command, timeout)
-
     if dedicated:
-        return _run_remote_dedicated(server_name, command, timeout)
-
-    ensure_pruner()
-    lock = _exec_lock(server_name)
-    with lock:
-        client = _acquire_client(server_name)
+        client = _get_client(server_name)
         try:
-            # 显式 UTF-8 编码，避免中文路径/命令在传输时被按本地编码破坏
-            _stdin, stdout, stderr = client.exec_command(
-                command.encode("utf-8"), timeout=timeout
-            )
-            exit_code = stdout.channel.recv_exit_status()
-            out = stdout.read().decode("utf-8", errors="replace")
-            err = stderr.read().decode("utf-8", errors="replace")
-            with _ssh_lock:
-                entry = _ssh_clients.get(server_name)
-                if entry:
-                    entry["last_used"] = time.time()
-            return {"stdout": out, "stderr": err, "exit_code": exit_code}
-        except Exception:
-            # 连接可能已断开：丢弃以便下次重连
-            _drop_client(server_name)
-            raise
+            return _execute(client, command, timeout)
+        finally:
+            client.close()
+    ensure_pruner()
+    with _connection(server_name, lane, timeout) as entry:
+        return _execute(entry["client"], command, timeout)
+
+
+def _sftp(entry, timeout):
+    # 复用同一传输连接上的 SFTP 子系统。长文件只限制无数据等待时间。
+    sftp = entry.get("sftp")
+    if sftp is None or sftp.get_channel().closed:
+        with _deadline(entry["client"], timeout):
+            sftp = entry["client"].open_sftp()
+        entry["sftp"] = sftp
+    sftp.get_channel().settimeout(timeout)
+    return sftp
 
 
 def upload_file(
@@ -474,15 +499,9 @@ def upload_file(
         return True
 
     ensure_pruner()
-    lock = _exec_lock(server_name)
-    with lock:
-        client = _acquire_client(server_name)
-        sftp = client.open_sftp()
-        try:
-            sftp.put(str(local), remote_path)
-            return True
-        finally:
-            sftp.close()
+    with _connection(server_name, "transfer", timeout) as entry:
+        _sftp(entry, timeout).put(str(local), remote_path)
+        return True
 
 
 def _dedicated_transfer_bytes() -> int:
@@ -529,14 +548,14 @@ def _sftp_get(sftp, remote_path: str, local: Path, size: int, progress_cb=None) 
 
 
 def _download_dedicated(
-    server_name: str, remote_path: str, local: Path, size: int, progress_cb=None
+    server_name: str, remote_path: str, local: Path, size: int, timeout: int, progress_cb=None
 ) -> bool:
     """大文件：用**一次性专用连接**回传，常驻池的连接与串行锁都不参与。"""
     started = time.time()
     client = None
     try:
         client = _get_client(server_name)
-        sftp = client.open_sftp()
+        sftp = _sftp({"client": client}, timeout)
         try:
             _sftp_get(sftp, remote_path, local, size, progress_cb)
         finally:
@@ -589,29 +608,22 @@ def download_file(
 
     ensure_pruner()
     threshold = _dedicated_transfer_bytes()
-    lock = _exec_lock(server_name)
-    with lock:
-        client = _acquire_client(server_name)
-        sftp = client.open_sftp()
+    with _connection(server_name, "transfer", timeout) as entry:
+        sftp = _sftp(entry, timeout)
         try:
-            stat = sftp.stat(remote_path)
-            size = int(stat.st_size)
+            size = int(sftp.stat(remote_path).st_size)
             if size <= 0:
                 return False
             if not threshold or size < threshold:
-                started = time.time()
+                started = time.monotonic()
                 _sftp_get(sftp, remote_path, local, size, progress_cb)
-                _log_transfer(
-                    server_name, remote_path, size, dedicated=False,
-                    elapsed=time.time() - started,
-                )
+                _log_transfer(server_name, remote_path, size, dedicated=False,
+                              elapsed=time.monotonic() - started)
                 return True
         except FileNotFoundError:
             return False
-        finally:
-            sftp.close()
     # 池锁已释放：大文件在专用连接上慢慢搬，不挡别的功能
-    return _download_dedicated(server_name, remote_path, local, size, progress_cb)
+    return _download_dedicated(server_name, remote_path, local, size, timeout, progress_cb)
 
 
 def mkdir_remote(server_name: str, remote_path: str, timeout: int = 30) -> None:
@@ -621,18 +633,8 @@ def mkdir_remote(server_name: str, remote_path: str, timeout: int = 30) -> None:
         return
 
     ensure_pruner()
-    lock = _exec_lock(server_name)
-    with lock:
-        client = _acquire_client(server_name)
-        _stdin, stdout, stderr = client.exec_command(
-            f"mkdir -p '{remote_path}'".encode("utf-8"), timeout=timeout
-        )
-        exit_code = stdout.channel.recv_exit_status()
-        if exit_code != 0:
-            detail = (
-                stderr.read().decode("utf-8", errors="replace")
-                or stdout.read().decode("utf-8", errors="replace")
-            ).strip()
-            raise RuntimeError(
-                f"远程创建目录失败 {remote_path}：{detail or f'退出码 {exit_code}'}"
-            )
+    with _connection(server_name, "transfer", timeout) as entry:
+        result = _execute(entry["client"], f"mkdir -p '{remote_path}'", timeout)
+        if result["exit_code"] != 0:
+            detail = result["stderr"] or result["stdout"]
+            raise RuntimeError(f"远程创建目录失败 {remote_path}：{detail.strip() or result['exit_code']}")

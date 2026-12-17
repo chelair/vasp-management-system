@@ -6,7 +6,7 @@ import json
 
 import ssh
 from config import load_servers
-from lsf_state import ACTIVE, TERMINAL, FORMAT, parse_jobs as parse_lsf_jobs
+from lsf_state import ACTIVE, TERMINAL, FORMAT, empty_jobs, parse_jobs as parse_lsf_jobs
 
 
 
@@ -25,12 +25,15 @@ def jobs_script(server):
         'OUT=$(bjobs -a -noheader -o ' + shlex.quote(FORMAT) + ' 2>&1)',
         'RC=$?',
         'if [ "$RC" -ne 0 ]; then',
-        '  case "$OUT" in *"No unfinished job found"*|*"No job found"*) OUT="" ;; *) exit 9 ;; esac',
+        '  [[ "$OUT" =~ ^[[:space:]]*No[[:space:]](unfinished[[:space:]])?job[[:space:]]found[.]?[[:space:]]*$ ]] || exit 9',
         'fi', r'OUT=${OUT//\$HOME/$HOME}', 'printf "%s\\n" "$OUT"',
     ])
 
 
 def parse_jobs(output):
+    # 部分 LSF 在退出码为 0 时也将空队列提示写入 stderr。
+    if empty_jobs(output):
+        return []
     result = parse_lsf_jobs(output)
     if ssh.mock_enabled():
         prefix = str(ssh._mock_root())

@@ -1050,6 +1050,36 @@ gateway.execute(user=auth.find_user('agent'),session=auth.get_session({self.sess
         self.assertEqual(result['reservation'], 0)
         self.assertEqual(result['consumed_core_hours'], 24)
 
+    def test_manual_submit_empty_queue_stderr_and_real_query_error(self):
+        bjobs = self.hpc.bin_dir / 'bjobs'
+        self.addCleanup(bjobs.write_bytes, bjobs.read_bytes())
+        project, task = self.gateway.actions.load_task('t1')
+        with self.jobs._task_action_lock('t1'):
+            for code in (0, 2):
+                bjobs.write_text(f'#!/bin/bash\necho "No job found" >&2\necho "LSF error" >&2\nexit {code}\n')
+                with self.assertRaises(self.jobs.ActionError):
+                    self.jobs.core_submit(project, task)
+                self.assertEqual(self.hpc.submit_count(), 0)
+            bjobs.write_text('#!/bin/bash\necho "No unfinished job found." >&2\nexit 1\n')
+            self.assertEqual(self.unknown.jobs('server1'), [])
+            bjobs.write_text('#!/bin/bash\necho "No job found" >&2\nexit 0\n')
+            self.assertEqual(self.jobs.core_submit(project, task)['new_status'], 'queued')
+            self.assertEqual(self.hpc.submit_count(), 1)
+
+    def test_manual_submit_only_blocks_active_jobs_in_exact_directory(self):
+        project, task = self.gateway.actions.load_task('t1')
+        target = self.gateway.snapshot_plan(project, task)['work_dir']
+        with self.jobs._task_action_lock('t1'):
+            for state in ('RUN', 'PEND', 'SSUSP', 'PSUSP', 'USUSP'):
+                self.hpc.set_jobs([['123', state, target, 'other']])
+                with self.subTest(state=state), self.assertRaisesRegex(self.jobs.ActionError, '仍有活跃作业'):
+                    self.jobs.core_submit(project, task)
+                self.assertEqual(self.hpc.submit_count(), 0)
+            self.hpc.set_jobs([['123', 'RUN', target + '/con1', 'other'],
+                               ['456', 'DONE', target, 'old']])
+            self.assertEqual(self.jobs.core_submit(project, task)['new_status'], 'queued')
+            self.assertEqual(self.hpc.submit_count(), 1)
+
     def test_manual_submit_only_checks_current_directory_not_old_records(self):
         # 普通人工提交路径不会因为旧台账仍未更新而永久阻塞。
         record = self.execute()

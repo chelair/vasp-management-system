@@ -147,7 +147,10 @@ def markdown(card):
         a,b=row['states']
         parts[-1]+=f"\n{row['label']} | {a['free']:.6f} | {b['free']:.6f} | {b['free']-a['free']:+.6f} | **{row['value_ev']:+.6f}**"
     parts+=['按 ΔG 从低到高排列为 '+'、'.join(r['label'] for r in sorted(rows,key=lambda r:r['value_ev']))+'。只比较该步热力学，不代表动力学能垒或电化学活性。',
-            f"**数据来源**　报告快照 {card['snapshot']}。opt/O2/OUTCAR 与 OSZICAR，优化收敛，最大力 {gas['force']:.5f} eV/Å，磁矩 {gas['spin']:.2f} μB，键长 {gas['bond']:.4f} Å。opt/O2/frac/POSCAR 与优化末态匹配，OUTCAR 中 {gas['scf']} 次电子迭代过程收敛。",
+            f"**数据来源**　报告快照 {card['snapshot']}。opt/O2/OUTCAR 与 OSZICAR，优化收敛，最大力 {gas['force']:.5f} eV/Å，磁矩 {gas['spin']:.2f} μB，键长 {gas['bond']:.4f} Å。频率来源为 opt/O2/frac/OUTCAR。"]
+    if (card.get('presentation') or {}).get('show_warnings', False):
+        parts += [
+            f"opt/O2/frac/POSCAR 与优化末态匹配，OUTCAR 中 {gas['scf']} 次电子迭代过程收敛。",
             f"理想气体平动、线性刚性转子（对称数 2）、三重态与 {gas['stretch']:.2f} cm⁻¹ 伸缩振动（含零点能）。其余五个外部模式不计入振动项。虚频绝对值（cm⁻¹）为 {frequencies(gas)}。K 网格 {gas['mesh']}，精度仍需核实。",
             '吸附态取优化 OUTCAR 的 TOTEN 加项目存档的振动校正（温度缺项按 298.15 K 处理）。各组按初态、末态列出。虚频可能影响结果，以下为初步比较。']
     for row in rows:

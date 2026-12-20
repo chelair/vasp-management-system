@@ -41,6 +41,9 @@ class OxygenStepTests(unittest.TestCase):
         self.assertAlmostEqual(card['results'][0]['value_ev'],5.9+card['gas']['free']/2)
         self.assertIn('配平反应自由能对比',elements.render_html(card | dict(id='card')))
         self.assertIn('数据来源',elements.markdown(card))
+        for text in ('与优化末态匹配', '理想气体平动', '以下为初步比较'):
+            self.assertNotIn(text, elements.markdown(card))
+            self.assertIn(text, elements.markdown(card | dict(presentation=dict(show_warnings=True))))
         remote.return_value=json.dumps([row(2,-10),row(3,-20),row(1,-14)])
         with self.assertRaisesRegex(ValueError,'组成变化'):
             step.comparison(doc,project,['model'])

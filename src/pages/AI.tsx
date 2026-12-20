@@ -303,10 +303,13 @@ export default function AI() {
               {['帮我梳理整个项目的结果与缺失信息', '对比已有结果与预期，提出下一步验证计划', '比较两个模型的科学性质，生成专题科研报告'].map((text) => <Button key={text} onClick={() => { setDraft(text); drafts.current[detail.id] = text; }}>{text}</Button>)}</div>}
             {detail.messages.map((item) => {
               const run = detail.runs.find((r) => r.message_id === item.id);
+              const savedReport = run?.tool_events?.find(event => event.name === 'apply_project_report_request'
+                && event.status === 'completed' && event.result.status === 'done')?.result.report_id;
               return <article key={item.id} className={`ai-message ai-message--${item.role}`}>
                 {item.role === 'user' ? <div className="ai-message-meta"><span>{item.created_at.replace('T', ' ').slice(5, 16)}</span></div> : null}
                 {item.role === 'assistant' && run && (run.reasoning || run.tool_events?.length || isActiveRun(run)) ? <RunActivity key={run.id} run={run} hasAnswer={!!item.content} /> : null}
                 {item.role === 'user' ? <div className="ai-user-text">{item.content}</div> : item.content || !run || !isActiveRun(run) ? <StreamingAnswer text={item.content} status={item.status} fresh={!!run && freshRuns.current.has(run.id)} onProgress={scrollAnswer} /> : null}
+                {typeof savedReport === 'string' && <Button href={`/reports/${encodeURIComponent(savedReport)}`} target="_blank" rel="noopener">打开已更新的项目报告</Button>}
                 {run?.error && <div className="ai-run-error">{run.error}</div>}
                 {item.role === 'assistant' && (!!item.content || !run || !isActiveRun(run)) && <div className="ai-answer-tools">{run && !isActiveRun(run) && <span className={`ai-answer-state${run.status === 'failed' ? ' ai-run-error' : ''}`}>{STATUS[run.status]}{run.usage.total_tokens != null ? ` · ${run.usage.total_tokens.toLocaleString()} tokens` : ''}</span>}<Button size="small" type="text" onClick={() => { void navigator.clipboard?.writeText(item.content); }}>复制回答</Button>
                   {run && <Button size="small" type="text" onClick={() => { void getAIRun(run.id).then(setInspecting).catch((e) => message.error(errorText(e))); }}>本轮依据</Button>}

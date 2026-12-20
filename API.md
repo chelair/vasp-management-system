@@ -86,6 +86,10 @@ create/update共用assessment文字合同：background/problem/impact分别用�
 
 后台沿用原`/api/ai/chat/runs/{id}`、`/{id}/events`和`/{id}/cancel`；public run可带report_progress(done/total/label)，表示当前真实阶段数量。新增可选report_activity[{label,at,state,report_id,comment_id}]，最近100条实际执行摘要（state为running/completed/blocked/failed），供批注卡片按报告/批注定位，重开后可恢复；不含模型原始思考文本。public report_job只暴露action/report_id/comment_id，不带连接凭据或内部参数。前端不再显示总进度条，不模拟耗时百分比。关闭SSE不取消任务，只有显式cancel停止。GET返回conversation（原消息/运行格式）和drafts[{report_id,run_id,title,draft}]；`DELETE /api/reports/assistant/{scope}/drafts/{run_id}/{key}`移除本人待审草稿，key为URL编码的`report_id:注解key`。草稿复用原保存来源凭据、指纹和修订检查，未保存不进导出。运行快照使用report_job/report_progress/report_activity/report_drafts，无新表或新列；服务重启标记interrupted，不自动重试模型。
 
+普通项目工作台的 `apply_project_report_request(module_title, report_id?)` 将本轮原话保存到唯一同名且用户明确提及的模块，按运行去重，直接复用批注处理，返回报告、批注、状态和可选 saved_comparison。要求项目开启 AI 批注。报告专用对话仍仅处理已有批注。页面 `/reports/:reportId` 按可见报告索引定位，未匹配时提示。
+
+批注动作 `oxygen_release(target, groups)` 选择 1 至 12 个双态路径。用户需指定 O₂，项目应有唯一名为 O2 或 O₂ 的优化记录。服务端限定优化任务根目录、报告记录的 conN 及同级 frac，批量只读核对收敛、TOTEN、末态与频率输入、组成差一个 O、三重态和伸缩模式。按 298.15 K、1 bar 的理想气体配分函数计算 G(O₂)，两态用 TOTEN 加存档校正，温度未存档会标明，明确不同温度不混算。公式为 ΔG = G(末态) + ½G(O₂) − G(初态)。以 oxygen.release v1 卡片冻结，图表和来源随 HTML 导出，Markdown 含表格和来源。已有卡片不会随远端输出自动刷新。
+
 原AI项目工具轮新增get_full_project_report、generate_full_project_report、generate_project_report_notes、reply_project_report_comment、process_project_report_comment。工具只操作当前已授权项目，用户补充由服务器取本轮用户原话保存；正文分页每次12000字符。回复/缺项留在原对话，修改仍复用原报告、注解及批注核心。完整报告持续对话的模型输入运行时附加仅处理已保存批注的规则，generate_project_report_notes在该类对话中由服务端拒绝；普通科研会话的独立分析工具保留。存储的prompt身份和已有对话/草稿不变。详见[报告后台流程](docs/reports.md#完整项目报告-ai-注解)。
 
 完整报告批注：`GET /api/reports/project/{id}/review` 返回当前 `revision/source`、章节/模块目录、元素目录 `elements[{id,type,target,...}]` 及批注；`POST .../review` 接收 `revision`、`operation=add/reply/status`，分别携带 `target+text`、`comment_id+text`、`comment_id+status(open/done/blocked)`。用户回复会重新打开批注。`POST .../review/process` 接收 `revision/comment_id/connection_id`，显式调用本人模型、验证对应模块修改并保存回复/状态；已完成项直接返回，不重复模型调用。项目AI开关及权限、私有连接、科学事实引用和修改范围均由后端检查，版本冲突409。成功响应no-store；失败/取消不覆盖原报告。

@@ -20,6 +20,8 @@ PROMPT = '''你是报告局部编辑助手，只执行本次批注和用户回�
 不要默认科研审查、Results/Discussion、NEB/PDOS汇总或补算建议；科学分析由用户主动另行触发。
 用户在批注主动要求态密度、NEB、自由能、Bader或功函数分析时，使用analysis_evidence中的已保存摘要及facts完成指定范围的解释/比较，用card或text写入报告。已有带中心/功函数/能垒等只读事实可直接引用，不需要新建calculate配方；没有提供的峰形、带隙、杂化/电荷转移机制不能凭摘要断言。新能窗/新轨道积分缺数据时准确说明缺口，不重跑HPC。
 模型、路径编号及“模型1–4”“路径1和2”“PATH1、PATH2”等指代可直接写。能量、能垒、带中心等结果数值优先使用对应[[Fxx]]；原样引用已有数值须保留单位，由后端匹配唯一事实。差值、倍数等派生数值只能由已支持的Python配方产生，不能自行填写，也不能把带中心解释为电导率。
+用户明确要求用项目O2气体及其频率校正配平脱氧步（如NO3RR）时，直接用以下动作一次完成检查、气体自由能、对比图、配平ΔG和数据来源。使用已有双态路径组名，默认298.15 K、1 bar。后端自动读取优化及frac，即使没有单独的气体频率任务也不要求用户补充。此项不再重复添加其他卡片。
+{"kind":"oxygen_release","target":"模块key","groups":["路径组名"]}；
 动作：
 {"kind":"text","target":"模块key","text":"局部补充，数值使用[[Fxx]]事实引用"}；
 {"kind":"order","target":"模块key","children":["全部直接子模块key，按新顺序"]}；
@@ -350,6 +352,7 @@ def update(report_id,user,payload):
         if payload['target'] not in review_tree(doc,review)[0]:raise ValueError('报告中没有该模块')
         comment={'id':uuid.uuid4().hex,'target':payload['target'],'text':payload['text'],'status':'open','replies':[],
                  'author':str(user['user_id']),'created_at':now_iso(),'source':source(doc)}
+        if payload.get('run_id'):comment['run_id']=payload['run_id']
         review['comments'].append(comment)
     else:
         comment=next((c for c in review['comments'] if c['id']==payload['comment_id']),None)
@@ -381,7 +384,7 @@ def bind_text_facts(text,values):
     return _QUANTITY.sub(replace,text)
 
 
-def apply_actions(doc,review,comment,actions,notify=None):
+def apply_actions(doc,review,comment,actions,notify=None,*,oxygen_card=None):
     from topic_reports import validate_text
     from report_review_elements import calculate, SUPPORTED, FORMULAS, MissingCalculation, presentation
     from properties import RECIPES
@@ -444,6 +447,11 @@ def apply_actions(doc,review,comment,actions,notify=None):
             allowed={s.get('opt_task_id') for s in (path or {}).get('structures',[])}
             if set(action)!={'kind','target','tasks'} or not path or not isinstance(tasks,list) or len(tasks)!=len(set(tasks)) or not 1<=len(tasks)<=len(allowed) or any(t not in allowed for t in tasks):raise ValueError('只能排列本路径已有结构，不能替换计算结果')
             change['tasks']=tasks;change['chart']=path.get('chart')
+        elif kind=='oxygen_release':
+            if not oxygen_card or set(action)!={'kind','target','groups'}:
+                raise ValueError('缺少已核对的氧气参考或动作字段无效')
+            element=copy.deepcopy(oxygen_card)
+            calculations+=len(element['results'])
         elif kind=='calculate':
             try:element=calculate(doc,values,action)
             except MissingCalculation as exc:
@@ -538,13 +546,26 @@ def process(report_id,user,comment_id,revision,connection_id,control):
             if not isinstance(result['actions'],list) or len(result['actions'])>20:raise ValueError('一次最多处理20项报告修改')
             if result['status']=='done' and not result['actions']:raise ValueError('AI没有返回实际修改，批注仍待处理')
             control.check()
+            oxygen_card=None
+            oxygen=[a for a in result['actions'] if isinstance(a,dict) and a.get('kind')=='oxygen_release']
+            if oxygen:
+                from oxygen_step import comparison
+                groups=oxygen[0].get('groups')
+                request=' '.join([comment['text']]+[r['text'] for r in comment['replies'] if r['author']!='AI'])
+                if (len(oxygen)!=1 or oxygen[0].get('target') not in allowed or
+                        not re.search('O[2₂]|氧气',request,re.I) or not isinstance(groups,list)
+                        or not 1<=len(groups)<=12 or not all(isinstance(g,str) for g in groups)):
+                    raise ValueError('氧气参考需要用户明确指定及报告内的双态路径')
+                control.activity('正在核对优化、频率与气体参考，计算配平自由能')
+                oxygen_card=comparison(doc,project,groups)
+                control.check()
             with store._notes_lock:
                 current,project,current_edits=snapshot(report_id,user)
                 if source(current)!=source(doc) or store.note_revision(current_edits)!=revision:raise ReviewConflict('生成期间报告已变化，修改未写入，请刷新后重试')
                 if project.get('ai_report_notes_enabled') is not True:raise ValueError('AI批注处理已关闭，修改未写入')
                 review=copy.deepcopy(edits['review'])
                 try:
-                    outcome=apply_actions(current,review,comment,result['actions'],control.activity)
+                    outcome=apply_actions(current,review,comment,result['actions'],control.activity,oxygen_card=oxygen_card)
                 except FactCitationError as exc:
                     if attempt:raise
                     correction=str(exc)

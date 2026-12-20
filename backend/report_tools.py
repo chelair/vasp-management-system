@@ -11,6 +11,7 @@ class ToolBody(BaseModel):
     report_id: str | None = Field(default=None, min_length=1, max_length=160)
     comment_id: str | None = Field(default=None, min_length=1, max_length=64)
     keys: list[StrictStr] | None = Field(default=None, min_length=1)
+    module_title: StrictStr | None = Field(default=None,min_length=1,max_length=120)
     offset: int = Field(default=0, ge=0)
 
 
@@ -27,6 +28,8 @@ TOOLS = [
     tool('generate_full_project_report', '用已有数据、图表和结构生成完整报告；开启AI且选好模型时执行待处理批注，只修改批注范围。已完成批注不重复执行，不补写其他模块。不生成独立专题。', {}),
     tool('generate_project_report_notes', '后台生成完整报告注解草稿，草稿保存于当前私有运行，用户预览保存后才进入报告；省略keys时仅生成缺失注解，跳过人工内容。问题在对话说明。',
          {'report_id': RID, 'keys': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 200}, 'minItems': 1}}),
+    tool('apply_project_report_request', '用户明确要求把结果写入指定完整报告模块（如关键结果概览）时优先直接调用。按标题保存本轮原话为批注并处理，支持自动核查opt/O2及其未登记的frac、计算氧气自由能和NO3RR配平对比图与来源。无需先取文件、查任务或手工建批注。仅咨询不调用。',
+         {'module_title':{'type':'string'},'report_id':RID},['module_title']),
     tool('process_project_report_comment', '用当前模型按批注和用户回复修改当前项目完整报告，返回实际回复、完成或需要补充状态。已完成项不重复调用。',
          {'report_id': RID, 'comment_id': CID}, ['comment_id']),
     tool('reply_project_report_comment', '将本轮用户原话完整保存为指定批注的回复；用于用户补充能量或回答AI问题后继续处理，不保存AI自己编造的补充。',
@@ -72,11 +75,31 @@ def dispatch(project, conversation, user, name, arguments, run_id):
                     'note_targets': report_ai_notes.status(doc, user)['targets']}
         if name == 'generate_project_report_notes':
             return work.notes(control, pid, conversation['connection_id'], arguments.get('keys'), rid)
-        if name == 'reply_project_report_comment':
+        if name in ('apply_project_report_request','reply_project_report_comment'):
             with chat.database() as db:
                 message = db.execute('''SELECT content FROM messages WHERE conversation_id=? AND role='user'
                     AND seq<(SELECT seq FROM messages WHERE id=?) ORDER BY seq DESC LIMIT 1''',
                     (conversation['id'], run['message_id'])).fetchone()
+            if name == 'apply_project_report_request':
+                title=arguments['module_title']
+                targets=[m['key'] for m in state['modules'] if m['title']==title]
+                if not title or title not in message['content'] or len(targets)!=1:
+                    raise ValueError('请指定原话中唯一对应的报告模块标题')
+                if work.is_report_conversation(conversation.get('prompt') or '') or not project.get('ai_report_notes_enabled'):
+                    raise ValueError('请在启用AI批注的普通项目工作台使用，完整报告对话只处理已保存批注')
+                existing=next((c for c in reversed(state['comments']) if c['target']==targets[0]
+                               and c['author']==str(user['user_id']) and c['text']==message['content']
+                               and c.get('run_id')==run_id),None)
+                if not existing:
+                    state=report_review.update(rid,user,{'operation':'add','target':targets[0],
+                        'text':message['content'],'revision':state['revision'],'run_id':run_id})
+                    existing=state['comments'][-1]
+                result=work.comment(control,pid,conversation['connection_id'],existing['id'],rid)
+                for item in report_review.view(doc)['elements']:
+                    if item.get('comment_id')==existing['id'] and item.get('property_id')=='oxygen.release':
+                        from oxygen_step import markdown
+                        result['saved_comparison']=markdown(item)
+                return result
             report_review.update(rid, user, {'operation': 'reply', 'comment_id': arguments['comment_id'],
                                            'text': message['content'], 'revision': state['revision']})
             return {'report_id': rid, 'message': '本轮用户原话已保存到批注，可继续处理'}

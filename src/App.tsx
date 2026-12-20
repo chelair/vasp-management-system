@@ -69,11 +69,11 @@ export default function App() {
           <Route path="/jobs" element={<Jobs />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/ai" element={<ErrorBoundary title="AI 工作台加载失败"><AI /></ErrorBoundary>} />
-          <Route path="/report" element={
+          {["/report", "/reports/:reportId"].map(path => <Route key={path} path={path} element={
             <ErrorBoundary title="报告加载失败" hint="可点击重试，或切换到其他页面。">
               <Report />
             </ErrorBoundary>
-          } />
+          } />)}
           <Route
             path="/automation"
             element={

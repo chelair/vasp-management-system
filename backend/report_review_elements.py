@@ -192,6 +192,9 @@ def calculate(doc, values, action):
 
 
 def markdown(element):
+    if element.get('property_id')=='oxygen.release':
+        import oxygen_step
+        return oxygen_step.markdown(element)
     def clean(value):
         return str(value).replace('|', '／').replace('\n', ' ')
     if element['type']=='layout':
@@ -258,6 +261,9 @@ def render_html(element):
     header=('<header class="rr-header"><span class="rr-icon">'+icon+'</span><div><span class="rr-eyebrow">'
             +('计算结果' if element['type']=='calculation' else '报告摘要')+'</span><h4 class="rr-title">'
             +esc(element.get('title',''))+'</h4></div></header>')
+    if element.get('property_id')=='oxygen.release':
+        from oxygen_step import chart
+        return shell+header+chart(element['results'])+'<div class="rr-copy">'+markdown_to_html(markdown(element))+'</div></article>'
     if element['type']=='callout':
         return shell+header+'<div class="rr-copy">'+markdown_to_html(element['text'])+'</div></article>'
     rows=element['results'];layout=settings.get('layout','cards')

@@ -1,3 +1,4 @@
+import { useParams } from 'react-router-dom';
 import ReportLayoutEditor, { type LayoutHandle } from '../components/reports/ReportLayoutEditor';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AnimatedCollapse from '../components/common/AnimatedCollapse';
@@ -165,6 +166,7 @@ const SourceCheckDialog = lazy(() => import('../components/projects/SourceCheckD
 
 export default function Report() {
   const { message } = App.useApp();
+  const { reportId: requestedId } = useParams();
   const [projects, setProjects] = useState<Project[]>([]);
   const [reports, setReports] = useState<ProjectReportMeta[]>([]);
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
@@ -226,12 +228,19 @@ export default function Report() {
         setProjects(ps);
         // 默认选中**未关闭项目**的第一份报告，已关闭项目默认折叠、不主动抢焦点
         const closedNames = new Set(ps.filter((p) => p.closed).map((p) => p.name));
-        const preferred = list.find((r) => !closedNames.has(r.project_name)) ?? list[0];
+        const requested = list.find(r => r.report_id === requestedId);
+        if (requestedId && !requested) {
+          message.warning('报告不存在或当前账号无权查看');
+          setSelectedProject(null);
+          setSelectedReportId(null);
+          return;
+        }
+        const preferred = requested ?? list.find((r) => !closedNames.has(r.project_name)) ?? list[0];
         setSelectedProject(preferred?.project_id ?? ps[0]?.id ?? null);
-        setSelectedReportId((prev) => prev ?? preferred?.report_id ?? null);
+        setSelectedReportId(preferred?.report_id ?? null);
       })
       .finally(() => setLoading(false));
-  }, [loadReports]);
+  }, [loadReports, requestedId]);
 
   useEffect(() => {
     if (reports.some(r => r.report_id === selectedReportId && r.project_id === selectedProject)) return;

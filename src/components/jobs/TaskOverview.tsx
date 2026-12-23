@@ -165,7 +165,8 @@ export default function TaskOverview({
     }
   };
 
-  const showStop = Boolean(task.job_id) && !['completed', 'unconverged', 'archived'].includes(task.status);
+  const showStop = Boolean(task.job_id) && (task.status === 'queued' || task.status === 'running');
+  const submitLabel = task.status === 'zombied' ? '重新提交' : '提交作业';
 
   return (
     <div className="job-overview">
@@ -197,7 +198,7 @@ export default function TaskOverview({
             </Popconfirm>
           ) : (
             <Button type="primary" icon={<RocketOutlined />} loading={submitting} disabled={stopping} onClick={() => onSubmit(task)}>
-              {actionQueued ? '提交作业（等待中）' : '提交作业'}
+              {submitLabel}{actionQueued && '（等待中）'}
             </Button>
           )}
           {task.task_type === 'ele' && (

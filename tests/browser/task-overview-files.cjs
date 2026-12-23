@@ -107,13 +107,17 @@ const path = require('node:path');
     await page.getByText('当前远端计算目录中尚无这些文件',{exact:true}).waitFor();
     assert(requests.every(r=>r.method==='GET'&&/^\/api\/jobs\/tasks\/[abc]\/file-status\?remote=1&presence_only=1&force=1$/.test(r.url)), 'only manual read-only remote metadata requests may be called');
     assert.equal(requests.length,8,'requests must match the eight explicit refresh clicks');
-    const actionButton=page.getByRole('button',{name:/提交作业|停止作业/});
-    for(const status of ['pending','queued','running','zombied','completed','unconverged','archived']){
+    const actionButton=page.getByRole('button',{name:/提交作业|重新提交|停止作业/});
+    for(const [status,expected] of Object.entries({
+      pending:'提交作业',queued:'停止作业',running:'停止作业',completed:'提交作业',
+      unconverged:'提交作业',archived:'提交作业',zombied:'重新提交',
+    })){
       await page.evaluate(status=>window.setMetadata({status,job_id:'123'}),status);
-      const expected=['completed','unconverged','archived'].includes(status)?'提交作业':'停止作业';
       await page.getByRole('button',{name:new RegExp(expected)}).waitFor();
       assert.equal(await actionButton.count(),1,'each task state must show one submit/stop action');
     }
+    await actionButton.click();
+    assert.deepEqual(await page.evaluate(()=>window.actions.splice(0)),['submit:c'],'retry must submit without stopping the historical job');
     await page.evaluate(()=>window.setMetadata({status:'pending',job_id:null}));
     await page.getByRole('button',{name:/提交作业/}).click();
     await page.evaluate(()=>window.setBusy({submitting:true}));
